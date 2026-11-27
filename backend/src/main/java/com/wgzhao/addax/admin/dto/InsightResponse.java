@@ -23,7 +23,18 @@ public record InsightResponse(
         long monitoredTables,
         long tablesWithStats,
         long anomalyTables,
-        Map<String, Long> byType)
+        Map<String, Long> byType,
+        List<SourceSummary> bySource)
+    {
+    }
+
+    public record SourceSummary(
+        Integer sid,
+        String sourceName,
+        long monitoredTables,
+        long anomalyTables,
+        Map<String, Long> byType,
+        double anomalyRate)
     {
     }
 

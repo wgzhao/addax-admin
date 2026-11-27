@@ -1,12 +1,20 @@
 package com.wgzhao.addax.admin.controller;
 
+import com.wgzhao.addax.admin.audit.AuditRecorder;
+import com.wgzhao.addax.admin.dto.InsightAckItem;
+import com.wgzhao.addax.admin.dto.InsightAckRequest;
 import com.wgzhao.addax.admin.dto.InsightQuery;
 import com.wgzhao.addax.admin.dto.InsightResponse;
+import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.InsightService;
 import com.wgzhao.addax.admin.service.StatService;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,6 +39,8 @@ public class MonitorController
 
     private final StatService statService;
     private final InsightService insightService;
+    private final AuthzService authzService;
+    private final AuditRecorder auditRecorder;
 
     /**
      * 数据洞察统一报告：同一业务日期窗口下的六类异常、按表合并与分页。
@@ -105,6 +115,43 @@ public class MonitorController
             sortBy,
             sortDir);
         return ResponseEntity.ok(insightService.query(query));
+    }
+
+    @GetMapping("/insights/acks")
+    public ResponseEntity<List<InsightAckItem>> listInsightAcks()
+    {
+        return ResponseEntity.ok(insightService.listAcks());
+    }
+
+    @PostMapping("/insights/acks")
+    public ResponseEntity<?> createInsightAck(@RequestBody InsightAckRequest request)
+    {
+        if (request.tid() <= 0 || !insightService.tableExists(request.tid())) {
+            return ResponseEntity.badRequest().body("采集表不存在");
+        }
+        if (request.days() < 1 || request.days() > 365) {
+            return ResponseEntity.badRequest().body("忽略天数需在 1 到 365 之间");
+        }
+        List<String> types = request.types() == null ? List.of()
+            : request.types().stream().filter(InsightService::isKnownType).distinct().toList();
+        if (types.isEmpty()) {
+            return ResponseEntity.badRequest().body("至少选择一种异常类型");
+        }
+        authzService.requireTableOperate(request.tid());
+        int updated = insightService.upsertAcks(request, authzService.currentUsername());
+        auditRecorder.success("INSIGHT_ACKED", "DATA_INSIGHT", "INFO", "ETL_TABLE", request.tid(), null,
+            null, null, Map.of("types", types, "days", request.days()));
+        return ResponseEntity.ok(updated);
+    }
+
+    @DeleteMapping("/insights/acks/{tid}")
+    public ResponseEntity<Integer> deleteInsightAck(@PathVariable long tid)
+    {
+        authzService.requireTableOperate(tid);
+        int deleted = insightService.deleteAcks(tid);
+        auditRecorder.success("INSIGHT_ACK_REMOVED", "DATA_INSIGHT", "INFO", "ETL_TABLE", tid, null,
+            null, null, Map.of("deleted", deleted));
+        return ResponseEntity.ok(deleted);
     }
 
     private static LocalDate parseDate(String value)

@@ -46,11 +46,40 @@ export interface InsightItem {
   missingDates: string[];
 }
 
+export interface InsightSourceSummary {
+  sid: number;
+  sourceName: string;
+  monitoredTables: number;
+  anomalyTables: number;
+  byType: Record<InsightType, number>;
+  anomalyRate: number;
+}
+
 export interface InsightSummary {
   monitoredTables: number;
   tablesWithStats: number;
   anomalyTables: number;
   byType: Record<InsightType, number>;
+  bySource: InsightSourceSummary[];
+}
+
+export interface InsightAckItem {
+  tid: number;
+  anomalyType: InsightType;
+  reason: string | null;
+  expiresOn: string;
+  createdBy: string;
+  createdAt: string;
+  sourceName: string;
+  sourceDb: string;
+  sourceTable: string;
+}
+
+export interface InsightAckRequest {
+  tid: number;
+  types: InsightType[];
+  days: number;
+  reason?: string;
 }
 
 export interface InsightResponse {
@@ -103,6 +132,20 @@ class MonitorService {
       query[key] = value as string | number;
     });
     return Requests.get(this.prefix + '/insights', query) as unknown as Promise<InsightResponse>;
+  }
+
+  listInsightAcks(): Promise<InsightAckItem[]> {
+    return Requests.get(this.prefix + '/insights/acks') as unknown as Promise<InsightAckItem[]>;
+  }
+
+  createInsightAck(data: InsightAckRequest): Promise<number> {
+    return Requests.post(this.prefix + '/insights/acks', data) as unknown as Promise<number>;
+  }
+
+  deleteInsightAck(tid: number): Promise<number> {
+    return Requests.delete(
+      this.prefix + `/insights/acks/${tid}`
+    ) as unknown as Promise<number>;
   }
 }
 export const monitorService = new MonitorService();

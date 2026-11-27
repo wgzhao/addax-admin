@@ -137,6 +137,6 @@ export function buildInsightHeaders(tab: InsightTabKey): DataTableHeader[] {
     headers.push({ title: '最近采集', key: 'lastCollectDate', align: 'start', width: 120 });
   }
 
-  headers.push({ title: '操作', key: 'actions', align: 'center', width: 130, sortable: false });
+  headers.push({ title: '操作', key: 'actions', align: 'center', width: 190, sortable: false });
   return headers;
 }

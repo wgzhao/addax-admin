@@ -4,6 +4,14 @@
       <v-chip size="small" variant="outlined" color="secondary">
         业务日期 {{ data?.bizDate || '-' }}
       </v-chip>
+      <v-btn
+        v-if="acks.length"
+        variant="text"
+        prepend-icon="mdi-bell-off-outline"
+        @click="acksOpen = true"
+      >
+        已忽略 {{ acks.length }}
+      </v-btn>
       <v-btn variant="text" prepend-icon="mdi-help-circle-outline" @click="explainOpen = true">
         口径说明
       </v-btn>
@@ -261,6 +269,63 @@
       </div>
     </div>
 
+    <v-expansion-panels v-if="sourceSummary.length" class="source-rank mb-3" variant="accordion">
+      <v-expansion-panel eager>
+        <v-expansion-panel-title>
+          <span class="source-rank__title">按采集源健康度</span>
+          <span class="source-rank__hint">
+            {{ sourceSummary.length }} 个源 · 按异常率排序 · 点击源名筛选
+          </span>
+        </v-expansion-panel-title>
+        <v-expansion-panel-text>
+          <v-data-table
+            :items="sourceSummary"
+            :headers="sourceHeaders"
+            density="compact"
+            :items-per-page="10"
+            :items-per-page-options="[10, 20, 50]"
+            item-value="sid"
+            class="source-rank__table"
+          >
+            <template #item.sourceName="{ item }">
+              <v-btn
+                variant="text"
+                size="small"
+                color="primary"
+                class="source-rank__link"
+                @click="filterBySource(item.sid)"
+              >
+                {{ item.sourceName }}
+              </v-btn>
+            </template>
+            <template #item.anomalyRate="{ item }">
+              <div class="source-rate">
+                <v-progress-linear
+                  :model-value="Math.min(100, item.anomalyRate)"
+                  :color="rateColor(item.anomalyRate)"
+                  height="6"
+                  rounded
+                />
+                <span>{{ item.anomalyRate }}%</span>
+              </div>
+            </template>
+            <template #item.missing="{ item }">
+              {{ sourceTypeCount(item, 'missingCollect') }}
+            </template>
+            <template #item.empty="{ item }">
+              {{ sourceTypeCount(item, 'emptyCollect') }}
+            </template>
+            <template #item.noChange="{ item }">
+              {{ sourceTypeCount(item, 'noChange') }}
+            </template>
+            <template #item.timeChange="{ item }">
+              {{ sourceTypeCount(item, 'timeChange') }}
+            </template>
+          </v-data-table>
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+    </v-expansion-panels>
+
     <v-card flat class="ds-card segment-card">
       <v-card-text class="segment-card-body">
         <v-btn-toggle
@@ -287,8 +352,22 @@
       class="mb-3"
       @click:close="lastStoppedTids = []"
     >
-      已停采 {{ lastStoppedTids.length }} 张表，后续自动调度将跳过。
-      <router-link to="/table?status=X" class="insight-link">查看已停采表</router-link>
+      <div class="insight-stop-alert">
+        <span>
+          已停采 {{ lastStoppedTids.length }} 张表，后续自动调度将跳过。
+          <router-link to="/table?status=X" class="insight-link">查看已停采表</router-link>
+        </span>
+        <v-btn
+          v-if="lastStop"
+          size="small"
+          variant="flat"
+          color="success"
+          :loading="undoing"
+          @click="undoStop"
+        >
+          撤销停采
+        </v-btn>
+      </div>
     </v-alert>
 
     <div v-if="selected.length" class="insight-bulk-bar">
@@ -412,6 +491,15 @@
             v-if="canOperate(item)"
             size="x-small"
             variant="text"
+            color="secondary"
+            @click="openAck(item)"
+          >
+            忽略
+          </v-btn>
+          <v-btn
+            v-if="canStop(item)"
+            size="x-small"
+            variant="text"
             color="error"
             @click="openBulkStop([item])"
           >
@@ -427,6 +515,8 @@
       @stopped="onStopped"
     />
     <MissingDatesDialog v-model="missingOpen" :item="missingItem" :dates="missingDates" />
+    <InsightAckDialog v-model="ackOpen" :item="ackItem" @acked="onAcked" />
+    <InsightAcksDialog v-model="acksOpen" @changed="onAcksChanged" />
 
     <v-dialog v-model="explainOpen" max-width="720">
       <v-card>
@@ -461,7 +551,12 @@
             不会在其他异常中重复出现——趋势类判断只看了它实际采到的日期，容易把"停止产出"误判成"无变化"。
           </p>
           <p>
-            <strong>停采</strong>：仅停止后续自动调度，定义与历史数据保留；批量停采会跳过无采集源操作权限的表。
+            <strong>停采</strong>：仅停止后续自动调度，定义与历史数据保留；批量停采会跳过无采集源操作权限、
+            正在采集或等待调度的表，停采后可立即撤销。
+          </p>
+          <p>
+            <strong>忽略</strong>：只隐藏指定异常类型的提醒，不改变采集；到期后自动恢复提醒。
+            维表长期稳定、上游月底才更新等已知情况适合忽略；源端数据不再需要采集时用停采。
           </p>
         </v-card-text>
         <v-card-actions>
@@ -478,16 +573,21 @@
   import { useRoute, useRouter } from 'vue-router';
   import { monitorService } from '@/service/monitor-service';
   import type {
+    InsightAckItem,
     InsightItem,
     InsightParams,
     InsightResponse,
+    InsightSourceSummary,
     InsightType,
   } from '@/service/monitor-service';
   import sourceService from '@/service/source-service';
   import targetService from '@/service/target-service';
+  import tableService from '@/service/table-service';
   import PageHeader from '@/components/PageHeader.vue';
   import AppDataTable from '@/components/common/AppDataTable.vue';
   import InsightBulkStopDialog from '@/components/insight/InsightBulkStopDialog.vue';
+  import InsightAckDialog from '@/components/insight/InsightAckDialog.vue';
+  import InsightAcksDialog from '@/components/insight/InsightAcksDialog.vue';
   import MissingDatesDialog from '@/components/insight/MissingDatesDialog.vue';
   import {
     INSIGHT_TABS,
@@ -538,6 +638,11 @@
   const advancedOpen = ref(false);
   const explainOpen = ref(false);
   const lastStoppedTids = ref<number[]>([]);
+  const lastStop = ref<{ statuses: Record<number, string> } | null>(null);
+  const acks = ref<InsightAckItem[]>([]);
+  const acksOpen = ref(false);
+  const ackOpen = ref(false);
+  const ackItem = ref<InsightItem | null>(null);
 
   const sourceOptions = ref<{ value: number; label: string }[]>([]);
   const targetOptions = ref<{ value: number; label: string }[]>([]);
@@ -579,6 +684,35 @@
     if (!summary || !summary.monitoredTables) return '占监控表 -';
     return `占监控表 ${((summary.anomalyTables / summary.monitoredTables) * 100).toFixed(1)}%`;
   });
+
+  const sourceSummary = computed<InsightSourceSummary[]>(() => data.value?.summary.bySource ?? []);
+  const sourceHeaders = [
+    { title: '采集源', key: 'sourceName', align: 'start' as const },
+    { title: '监控表', key: 'monitoredTables', align: 'end' as const, width: 90 },
+    { title: '异常表', key: 'anomalyTables', align: 'end' as const, width: 90 },
+    { title: '异常率', key: 'anomalyRate', align: 'end' as const, width: 150 },
+    { title: '缺采', key: 'missing', align: 'end' as const, width: 70 },
+    { title: '空采', key: 'empty', align: 'end' as const, width: 70 },
+    { title: '无变化', key: 'noChange', align: 'end' as const, width: 100 },
+    { title: '耗时', key: 'timeChange', align: 'end' as const, width: 80 },
+  ];
+
+  function sourceTypeCount(item: InsightSourceSummary, type: InsightType): number {
+    return item.byType?.[type] ?? 0;
+  }
+
+  function rateColor(rate: number): string {
+    if (rate >= 50) return 'error';
+    if (rate >= 20) return 'warning';
+    return 'success';
+  }
+
+  function filterBySource(sid: number) {
+    filters.value.sourceIds = [sid];
+    page.value = 1;
+    selected.value = [];
+    search();
+  }
 
   function tabCount(key: InsightTabKey): number {
     const summary = data.value?.summary;
@@ -842,6 +976,10 @@
     return authStore.canWrite || authStore.canOperateSource(item.sid);
   }
 
+  function canStop(item: InsightItem): boolean {
+    return canOperate(item) && item.status !== 'R' && item.status !== 'W';
+  }
+
   const bulkOpen = ref(false);
   const bulkItems = ref<InsightItem[]>([]);
 
@@ -853,17 +991,94 @@
       notify('所选采集表都没有采集源操作权限', 'warning');
       return;
     }
-    if (allowed.length < chosen.length) {
-      notify(`已跳过 ${chosen.length - allowed.length} 张无操作权限的表`, 'warning');
+    const stoppable = allowed.filter(canStop);
+    if (!stoppable.length) {
+      notify('所选表正在采集或等待调度，请等任务结束后再停采', 'warning');
+      return;
     }
-    bulkItems.value = allowed;
+    if (stoppable.length < chosen.length) {
+      notify(
+        `已跳过 ${chosen.length - stoppable.length} 张无权限或正在运行的采集表`,
+        'warning'
+      );
+    }
+    bulkItems.value = stoppable;
     bulkOpen.value = true;
   }
 
   function onStopped(tids: number[]) {
+    const statuses: Record<number, string> = {};
+    for (const item of bulkItems.value) {
+      if (tids.includes(item.tid)) statuses[item.tid] = item.status;
+    }
     lastStoppedTids.value = tids;
+    lastStop.value = { statuses };
     selected.value = [];
     notify(`已停采 ${tids.length} 张表`, 'success');
+    lastRequested.value = '';
+    fetchData(false, true);
+  }
+
+  const undoing = ref(false);
+
+  async function undoStop() {
+    const snapshot = lastStop.value;
+    if (!snapshot) return;
+    const groups = new Map<string, number[]>();
+    for (const [rawTid, status] of Object.entries(snapshot.statuses)) {
+      if (!['N', 'Y', 'U', 'E', 'W'].includes(status)) continue;
+      const tid = Number(rawTid);
+      if (!groups.has(status)) groups.set(status, []);
+      groups.get(status)!.push(tid);
+    }
+    const entries = [...groups.entries()];
+    if (!entries.length) {
+      notify('没有可恢复的原状态，请到采集表列表手动恢复', 'warning');
+      return;
+    }
+    undoing.value = true;
+    try {
+      await Promise.all(
+        entries.map(([status, tids]) =>
+          tableService.batchUpdateStatus({ tids, status, retryCnt: 3 })
+        )
+      );
+      notify(`已撤销停采 ${entries.reduce((sum, [, tids]) => sum + tids.length, 0)} 张表`, 'success');
+      lastStop.value = null;
+      lastStoppedTids.value = [];
+      lastRequested.value = '';
+      fetchData(false, true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(`撤销停采失败：${message}`, 'error');
+    } finally {
+      undoing.value = false;
+    }
+  }
+
+  async function loadAcks() {
+    try {
+      acks.value = await monitorService.listInsightAcks();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(`加载已忽略异常失败：${message}`, 'warning');
+    }
+  }
+
+  function openAck(item: InsightItem) {
+    ackItem.value = item;
+    ackOpen.value = true;
+  }
+
+  function onAcked(tid: number) {
+    notify(`已忽略表 #${tid} 的异常`, 'success');
+    loadAcks();
+    lastRequested.value = '';
+    fetchData(false, true);
+  }
+
+  function onAcksChanged() {
+    loadAcks();
     lastRequested.value = '';
     fetchData(false, true);
   }
@@ -984,6 +1199,7 @@
   readFromRoute();
   onMounted(() => {
     loadOptions();
+    loadAcks();
     fetchData(false, true);
   });
 </script>
@@ -1083,6 +1299,54 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+  }
+
+  .insight-stop-alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .source-rank__title {
+    font-weight: 600;
+  }
+
+  .source-rank__hint {
+    margin-left: 10px;
+    font-size: 12px;
+    color: var(--ds-text-2);
+  }
+
+  .source-rank__table {
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .source-rank__table :deep(th) {
+    white-space: nowrap;
+  }
+
+  .source-rank__link {
+    justify-content: flex-start;
+    padding-inline: 0;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  .source-rate {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 110px;
+  }
+
+  .source-rate span {
+    font-size: 12px;
+    color: var(--ds-text-2);
+    font-variant-numeric: tabular-nums;
   }
 
   .insight-kpis {

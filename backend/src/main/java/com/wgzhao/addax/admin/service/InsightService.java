@@ -1,5 +1,7 @@
 package com.wgzhao.addax.admin.service;
 
+import com.wgzhao.addax.admin.dto.InsightAckItem;
+import com.wgzhao.addax.admin.dto.InsightAckRequest;
 import com.wgzhao.addax.admin.dto.InsightQuery;
 import com.wgzhao.addax.admin.dto.InsightResponse;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
@@ -9,6 +11,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -102,6 +105,8 @@ public class InsightService
             }
         }
 
+        removeAcknowledged(builders, loadActiveAcks(bizDate));
+
         applyStaticDays(builders, bizDate, query.minStaticDays());
 
         Map<String, Long> byType = new LinkedHashMap<>();
@@ -130,7 +135,8 @@ public class InsightService
             countMonitored(filter),
             countTablesWithStats(window, filter),
             builders.size(),
-            byType);
+            byType,
+            sourceSummary(filter, builders));
 
         return new InsightResponse(
             bizDate.toString(),
@@ -691,6 +697,173 @@ public class InsightService
             }
         }
         return false;
+    }
+
+    private List<InsightResponse.SourceSummary> sourceSummary(Filter filter, Map<Long, ItemBuilder> builders)
+    {
+        String sql = """
+            select v.sid, v.name as source_name, count(*) as monitored
+            from vw_etl_table_with_source v
+            where 1 = 1 %s
+            group by v.sid, v.name
+            """.formatted(filter.where());
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, filter.params().toArray());
+
+        Map<Integer, String> names = new LinkedHashMap<>();
+        Map<Integer, Long> monitored = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Integer sid = toInteger(row.get("sid"));
+            if (sid == null) {
+                continue;
+            }
+            names.put(sid, (String) row.get("source_name"));
+            monitored.put(sid, toLong(row.get("monitored")) == null ? 0L : toLong(row.get("monitored")));
+        }
+
+        Map<Integer, Long> anomalies = new HashMap<>();
+        Map<Integer, Map<String, Long>> typesBySource = new HashMap<>();
+        for (ItemBuilder builder : builders.values()) {
+            if (builder.sid == null || !monitored.containsKey(builder.sid)) {
+                continue;
+            }
+            anomalies.merge(builder.sid, 1L, Long::sum);
+            Map<String, Long> types = typesBySource.computeIfAbsent(builder.sid, key -> new LinkedHashMap<>());
+            for (String type : builder.types) {
+                types.merge(type, 1L, Long::sum);
+            }
+        }
+
+        List<InsightResponse.SourceSummary> result = new ArrayList<>();
+        for (Map.Entry<Integer, Long> entry : monitored.entrySet()) {
+            Integer sid = entry.getKey();
+            long monitoredCount = entry.getValue();
+            long anomalyCount = anomalies.getOrDefault(sid, 0L);
+            Map<String, Long> byType = new LinkedHashMap<>();
+            for (String type : ALL_TYPES) {
+                byType.put(type, typesBySource.getOrDefault(sid, Map.of()).getOrDefault(type, 0L));
+            }
+            double rate = monitoredCount == 0 ? 0
+                : Math.round(anomalyCount * 1000.0 / monitoredCount) / 10.0;
+            result.add(new InsightResponse.SourceSummary(
+                sid, names.get(sid), monitoredCount, anomalyCount, byType, rate));
+        }
+        result.sort(Comparator.comparingDouble(InsightResponse.SourceSummary::anomalyRate).reversed()
+            .thenComparing(Comparator.comparingLong(InsightResponse.SourceSummary::anomalyTables).reversed())
+            .thenComparing(Comparator.comparingLong(InsightResponse.SourceSummary::monitoredTables).reversed())
+            .thenComparing(item -> item.sourceName() == null ? "" : item.sourceName()));
+        return result;
+    }
+
+    private Map<Long, Set<String>> loadActiveAcks(LocalDate bizDate)
+    {
+        String sql = """
+            select tid, anomaly_type
+            from etl_insight_ack
+            where expires_on >= ?::date
+            """;
+        Map<Long, Set<String>> acks = new HashMap<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, bizDate)) {
+            long tid = ((Number) row.get("tid")).longValue();
+            acks.computeIfAbsent(tid, key -> new LinkedHashSet<>())
+                .add(String.valueOf(row.get("anomaly_type")));
+        }
+        return acks;
+    }
+
+    private static void removeAcknowledged(Map<Long, ItemBuilder> builders, Map<Long, Set<String>> acks)
+    {
+        if (acks.isEmpty()) {
+            return;
+        }
+        Iterator<Map.Entry<Long, ItemBuilder>> iterator = builders.entrySet().iterator();
+        while (iterator.hasNext()) {
+            ItemBuilder builder = iterator.next().getValue();
+            Set<String> acked = acks.get(builder.tid);
+            if (acked != null) {
+                builder.types.removeAll(acked);
+            }
+            if (builder.types.isEmpty()) {
+                iterator.remove();
+            }
+        }
+    }
+
+    public List<InsightAckItem> listAcks()
+    {
+        LocalDate bizDate = configService.getBizDateAsDate();
+        String sql = """
+            select a.tid,
+                   a.anomaly_type,
+                   a.reason,
+                   a.expires_on,
+                   a.created_by,
+                   a.created_at::text as created_at,
+                   v.name as source_name,
+                   v.source_db,
+                   v.source_table
+            from etl_insight_ack a
+            join vw_etl_table_with_source v on v.id = a.tid
+            where a.expires_on >= ?::date
+            order by a.expires_on, v.source_db, v.source_table, a.anomaly_type
+            """;
+        List<InsightAckItem> result = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, bizDate)) {
+            result.add(new InsightAckItem(
+                ((Number) row.get("tid")).longValue(),
+                String.valueOf(row.get("anomaly_type")),
+                (String) row.get("reason"),
+                toDateString(row.get("expires_on")),
+                (String) row.get("created_by"),
+                (String) row.get("created_at"),
+                (String) row.get("source_name"),
+                (String) row.get("source_db"),
+                (String) row.get("source_table")));
+        }
+        return result;
+    }
+
+    public int upsertAcks(InsightAckRequest request, String username)
+    {
+        LocalDate expiresOn = configService.getBizDateAsDate()
+            .plusDays(Math.min(365, Math.max(1, request.days())));
+        String reason = request.reason() == null ? null : request.reason().trim();
+        if (reason != null && reason.length() > 500) {
+            reason = reason.substring(0, 500);
+        }
+        int updated = 0;
+        Set<String> types = new LinkedHashSet<>();
+        for (String type : request.types() == null ? List.<String>of() : request.types()) {
+            if (isKnownType(type)) {
+                types.add(type);
+            }
+        }
+        for (String type : types) {
+            updated += jdbcTemplate.update("""
+                insert into etl_insight_ack (tid, anomaly_type, reason, expires_on, created_by, created_at)
+                values (?, ?, ?, ?, ?, now())
+                on conflict (tid, anomaly_type) do update
+                set reason = excluded.reason,
+                    expires_on = excluded.expires_on,
+                    created_by = excluded.created_by,
+                    created_at = now()
+                """, request.tid(), type, reason, expiresOn, username);
+        }
+        return updated;
+    }
+
+    public int deleteAcks(long tid)
+    {
+        return jdbcTemplate.update("delete from etl_insight_ack where tid = ?", tid);
+    }
+
+    public boolean tableExists(long tid)
+    {
+        return etlTableRepo.existsById(tid);
+    }
+
+    public static boolean isKnownType(String type)
+    {
+        return ALL_TYPES.contains(type);
     }
 
     private long countMonitored(Filter filter)

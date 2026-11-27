@@ -40,6 +40,7 @@ function psql(sql: string): string {
 
 function cleanup(): void {
   psql(`
+    delete from etl_insight_ack where tid in (select id from etl_table where source_table like 'insight_e2e_%');
     delete from etl_statistic where tid in (select id from etl_table where source_table like 'insight_e2e_%');
     delete from etl_table where source_table like 'insight_e2e_%';
     delete from etl_source where name like 'Insight E2E%';
@@ -150,6 +151,23 @@ async function insightApi(request: APIRequestContext, query: string): Promise<an
   return res.json();
 }
 
+async function postAck(request: APIRequestContext, data: Record<string, unknown>): Promise<any> {
+  const res = await request.post('/api/v1/monitor/insights/acks', {
+    headers: { Authorization: `Bearer ${token}` },
+    data,
+  });
+  expect(res.ok()).toBeTruthy();
+  return res.json();
+}
+
+async function deleteAck(request: APIRequestContext, tid: number): Promise<any> {
+  const res = await request.delete(`/api/v1/monitor/insights/acks/${tid}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(res.ok()).toBeTruthy();
+  return res.json();
+}
+
 async function fillbackStatus(table: string, status: string): Promise<void> {
   psql(`update etl_table set status='${status}' where source_table='${table}'`);
 }
@@ -210,6 +228,15 @@ test('API: classifications, business-date window and excluded tables', async ({ 
   expect(rows.get('insight_e2e_time').timeChangeRatePct).toBe(900);
   expect(rows.get('insight_e2e_time').types).toContain('timeChange');
 
+  const sourceA = body.summary.bySource.find((item: any) => item.sid === sourceAId);
+  expect(sourceA).toMatchObject({
+    monitoredTables: 6,
+    anomalyTables: 6,
+    anomalyRate: 100,
+  });
+  expect(sourceA.byType.emptyCollect).toBe(2);
+  expect(body.summary.bySource.some((item: any) => item.sid === sourceCId)).toBe(false);
+
   evidence.apiSourceA = {
     summary: body.summary,
     rows: [...rows.keys()].sort(),
@@ -238,6 +265,9 @@ test('API: missing wins and uses expected calendar days', async ({ request }) =>
   // The same table must not be reported as "no change" by a partial window.
   const noChange = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceBId}&types=noChange`);
   expect(noChange.items.some((row: any) => row.sourceTable === 'insight_e2e_missing')).toBe(false);
+
+  const sourceB = body.summary.bySource.find((item: any) => item.sid === sourceBId);
+  expect(sourceB).toMatchObject({ monitoredTables: 2, anomalyTables: 2 });
 
   evidence.apiMissing = {
     expectedDays: missing.expectedDays,
@@ -316,6 +346,59 @@ test('API: source, target, calendar, keyword, static-days, range and paging filt
   };
 });
 
+test('API: acknowledgement suppresses one type, expires and can be revoked', async ({
+  request,
+}) => {
+  const staticTid = Number(
+    psql("select id from etl_table where source_table='insight_e2e_static'")
+  );
+
+  await postAck(request, {
+    tid: staticTid,
+    types: ['noChange'],
+    days: 30,
+    reason: 'known dimension table',
+  });
+  const suppressed = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(suppressed.summary.byType.noChange).toBe(1);
+  expect(suppressed.items.some((row: any) => row.tid === staticTid)).toBe(false);
+
+  const acksRes = await request.get('/api/v1/monitor/insights/acks', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(acksRes.ok()).toBeTruthy();
+  const acks = await acksRes.json();
+  expect(acks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        tid: staticTid,
+        anomalyType: 'noChange',
+        reason: 'known dimension table',
+      }),
+    ])
+  );
+
+  await deleteAck(request, staticTid);
+  const restored = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(restored.summary.byType.noChange).toBe(2);
+  expect(restored.items.some((row: any) => row.tid === staticTid)).toBe(true);
+
+  // Expiry is evaluated against the business date: yesterday's acknowledgement no longer hides.
+  await postAck(request, { tid: staticTid, types: ['noChange'], days: 30 });
+  psql(
+    `update etl_insight_ack set expires_on = '${bizDate}'::date - 1 where tid = ${staticTid}`
+  );
+  const expired = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(expired.items.some((row: any) => row.tid === staticTid)).toBe(true);
+  psql(`delete from etl_insight_ack where tid = ${staticTid}`);
+
+  evidence.apiAck = {
+    suppressedNoChange: suppressed.summary.byType.noChange,
+    restoredNoChange: restored.summary.byType.noChange,
+    expiredVisible: true,
+  };
+});
+
 test('UI: filters by source, switches tabs, links detail and bulk-stops a static table', async ({
   page,
 }) => {
@@ -338,6 +421,18 @@ test('UI: filters by source, switches tabs, links detail and bulk-stops a static
   await expect(staticRow).toBeVisible();
   await staticRow.getByRole('link', { name: '详情' }).click();
   await expect(page).toHaveURL(new RegExp(`/table/detail/${staticTid}`));
+
+  // Source ranking links a row back into the same filtered view.
+  await page.goto('/data-insight');
+  await expect(page.locator('.source-rank__title')).toBeVisible({ timeout: 20_000 });
+  await page.locator('.source-rank__title').click();
+  const rankTable = page.locator('.source-rank__table');
+  await expect(rankTable).toBeVisible({ timeout: 20_000 });
+  await rankTable
+    .getByRole('button', { name: /Insight E2E Source A/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`sources=${sourceAId}`));
+  await expect(page.getByRole('row', { name: /insight_e2e_static/ })).toBeVisible();
 
   // Back to a clean no-change view and bulk-stop the static table.
   // Disabled sources are filtered out server-side; the page must say so instead of going blank.
@@ -363,10 +458,14 @@ test('UI: filters by source, switches tabs, links detail and bulk-stops a static
   expect(psql("select status from etl_table where source_table='insight_e2e_static'")).toBe('X');
   await expect(page.getByRole('row', { name: /insight_e2e_static/ })).toHaveCount(0);
 
-  // Reload keeps the URL conditions (the stopped table stays gone).
+  // The success alert can restore the exact previous status without leaving the page.
+  await page.getByRole('button', { name: '撤销停采' }).click();
+  await expect(staticRow).toBeVisible({ timeout: 20_000 });
+  expect(psql("select status from etl_table where source_table='insight_e2e_static'")).toBe('Y');
+
+  // Reload keeps the URL conditions and the restored row.
   await page.reload();
-  await expect(page.getByRole('button', { name: /^全部异常/ })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole('row', { name: /insight_e2e_static/ })).toHaveCount(0);
+  await expect(staticRow).toBeVisible({ timeout: 20_000 });
 
   await page.screenshot({
     path: path.join(artifactDir, `data-insight-${Date.now()}.png`),
@@ -377,8 +476,37 @@ test('UI: filters by source, switches tabs, links detail and bulk-stops a static
     sourceFilter: sourceAId,
     detailTid: staticTid,
     stoppedStatus: 'X',
+    undoStatus: 'Y',
   };
   fillbackStatus('insight_e2e_static', 'Y');
+});
+
+test('UI: acknowledge hides an anomaly and revoke restores it', async ({ page }) => {
+  await page.goto(`/data-insight?sources=${sourceAId}&type=noChange`);
+  const timeRow = page.getByRole('row', { name: /insight_e2e_time/ });
+  await expect(timeRow).toBeVisible({ timeout: 20_000 });
+
+  await timeRow.getByRole('button', { name: '忽略' }).click();
+  const ackDialog = page.getByRole('dialog');
+  await expect(ackDialog.getByText('忽略异常')).toBeVisible();
+  await ackDialog.getByRole('button', { name: '确认忽略' }).click();
+
+  await expect(page.getByText(/已忽略表 #/)).toBeVisible({ timeout: 20_000 });
+  await expect(timeRow).toHaveCount(0);
+
+  await page.getByRole('button', { name: /已忽略 2/ }).click();
+  const acksDialog = page.getByRole('dialog');
+  await expect(acksDialog.getByText(/insight_e2e_time/)).toBeVisible();
+  await acksDialog.getByRole('button', { name: '取消忽略' }).click();
+
+  await expect(timeRow).toBeVisible({ timeout: 20_000 });
+  expect(
+    psql(
+      `select count(*) from etl_insight_ack where tid = (select id from etl_table where source_table='insight_e2e_time')`
+    )
+  ).toBe('0');
+
+  evidence.uiAck = { suppressed: true, revoked: true };
 });
 
 test.afterAll(() => {
