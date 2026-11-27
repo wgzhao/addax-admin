@@ -3,7 +3,10 @@
     <v-card>
       <v-card-title class="font-weight-medium">缺失日期明细</v-card-title>
       <v-card-text>
-        <div class="mb-3">目标表：{{ item?.source_db }}.{{ item?.source_table }}</div>
+        <div class="mb-3">
+          源表：{{ item?.sourceDb }}.{{ item?.sourceTable }}
+          <span v-if="item?.sourceName" class="text-medium-emphasis">· {{ item.sourceName }}</span>
+        </div>
         <div class="mb-3">缺失天数：{{ dates.length }}</div>
         <div class="missing-date-chips">
           <v-chip v-for="date in dates" :key="date" size="small" color="warning" variant="tonal">
@@ -20,7 +23,9 @@
 </template>
 
 <script setup lang="ts">
-  defineProps<{ item: any; dates: string[] }>();
+  import type { InsightItem } from '@/service/monitor-service';
+
+  defineProps<{ item: InsightItem | null; dates: string[] }>();
   const open = defineModel<boolean>({ default: false });
 </script>
 
