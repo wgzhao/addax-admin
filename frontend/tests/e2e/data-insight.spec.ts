@@ -41,6 +41,7 @@ function psql(sql: string): string {
 function cleanup(): void {
   psql(`
     delete from etl_insight_ack where tid in (select id from etl_table where source_table like 'insight_e2e_%');
+    delete from etl_reconcile where tid in (select id from etl_table where source_table like 'insight_e2e_%');
     delete from etl_statistic where tid in (select id from etl_table where source_table like 'insight_e2e_%');
     delete from etl_table where source_table like 'insight_e2e_%';
     delete from etl_source where name like 'Insight E2E%';
@@ -65,7 +66,9 @@ function seed(): void {
 
     insert into etl_table (source_db,source_table,target_db,target_table,target_options,filter,retry_cnt,start_time,end_time,max_runtime,sid,duration,tbl_comment,status,split_pk,auto_pk,write_mode,target_id,created_at,updated_at,retired_at,retired_by)
     select v.source_db,v.source_table,v.target_db,v.target_table,'{}'::jsonb,'1=1',3,now()-interval '2 day',now()-interval '1 day',120,s.id,v.duration,'insight e2e',v.status,'',true,v.write_mode,t.id,
-           case when v.source_table='insight_e2e_new' then '${bizDate}'::date - 3 else '${bizDate}'::date - 60 end,
+           case when v.source_table='insight_e2e_new' then '${bizDate}'::date - 3
+                when v.source_table='insight_e2e_reconcile' then '${bizDate}'::date
+                else '${bizDate}'::date - 60 end,
            now(),v.retired_at,v.retired_by
     from (values
      ('public','insight_e2e_static','ods','e2e_target_static',5,'Y','overwrite','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
@@ -74,6 +77,7 @@ function seed(): void {
      ('public','insight_e2e_high','ods','e2e_target_high',5,'Y','append','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
      ('public','insight_e2e_time','ods','e2e_target_time',5,'Y','append','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
      ('public','insight_e2e_intermittent','ods','e2e_target_intermittent',5,'Y','append','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
+     ('public','insight_e2e_reconcile','ods','e2e_target_reconcile',5,'Y','append','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
      ('public','insight_e2e_retired','ods','e2e_target_retired',5,'Y','overwrite','INS_E2E_HDFS','Insight E2E Source A',now(),'admin'),
      ('public','insight_e2e_paused','ods','e2e_target_paused',5,'X','overwrite','INS_E2E_HDFS','Insight E2E Source A',null::timestamptz,null::varchar),
      ('public','insight_e2e_missing','ods','e2e_target_missing',5,'Y','append','INS_E2E_DORIS','Insight E2E Source B',null::timestamptz,null::varchar),
@@ -134,6 +138,21 @@ function seed(): void {
     select (select coalesce(max(id),0) from etl_statistic)+row_number() over (), t.id, d+time '23:00', d+time '23:05', 5, 1000, d
     from etl_table t, generate_series('${bizDate}'::date - 14, '${bizDate}'::date, interval '1 day') d
     where t.source_table in ('insight_e2e_paused','insight_e2e_disabled');
+
+    -- one collected day keeps this fixture out of the trend panels, so only reconcile remains
+    insert into etl_statistic (id,tid,start_at,end_at,take_secs,total_recs,biz_date)
+    select (select coalesce(max(id),0) from etl_statistic)+1, t.id,
+           '${bizDate}'::date + time '23:00', '${bizDate}'::date + time '23:05', 5, 3000, '${bizDate}'::date
+    from etl_table t where t.source_table='insight_e2e_reconcile';
+
+    insert into etl_reconcile (tid,biz_date,source_rows,target_rows,diff,tolerance,status,message,created_at)
+    select t.id, '${bizDate}'::date, 3000, 2995, 5, 0, 'FAIL', '5 rows rejected', now()
+    from etl_table t where t.source_table='insight_e2e_reconcile';
+
+    -- reconcile is an independent assertion: keep it visible even when the table also misses days
+    insert into etl_reconcile (tid,biz_date,source_rows,target_rows,diff,tolerance,status,message,created_at)
+    select t.id, '${bizDate}'::date, 1000, 998, 2, 0, 'FAIL', '2 rows rejected', now()
+    from etl_table t where t.source_table='insight_e2e_new';
   `);
 
   sourceAId = Number(psql("select id from etl_source where name='Insight E2E Source A'"));
@@ -190,7 +209,7 @@ test('API: classifications, business-date window and excluded tables', async ({ 
   const body = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
   expect(body.fromDate).toBe(psql(`select ('${bizDate}'::date - 14)::text`));
   expect(body.toDate).toBe(bizDate);
-  expect(body.summary.monitoredTables).toBe(6);
+  expect(body.summary.monitoredTables).toBe(7);
   expect(body.summary.byType).toMatchObject({
     missingCollect: 0,
     emptyCollect: 2,
@@ -198,6 +217,7 @@ test('API: classifications, business-date window and excluded tables', async ({ 
     lowChange: 1,
     highChange: 1,
     timeChange: 1,
+    reconcileFail: 1,
   });
 
   const rows = new Map<string, any>(body.items.map((item: any) => [item.sourceTable, item]));
@@ -228,10 +248,23 @@ test('API: classifications, business-date window and excluded tables', async ({ 
   expect(rows.get('insight_e2e_time').timeChangeRatePct).toBe(900);
   expect(rows.get('insight_e2e_time').types).toContain('timeChange');
 
+  const reconcileRow = rows.get('insight_e2e_reconcile');
+  expect(reconcileRow.types).toEqual(['reconcileFail']);
+  expect(reconcileRow.reconcileFailDays).toBe(1);
+  expect(reconcileRow.reconcileDiff).toBe(5);
+  expect(reconcileRow.reconcileMessage).toBe('5 rows rejected');
+
+  // Sparklines are attached to the current page: a 15-day window is 15 points, and missing
+  // days stay null instead of being collapsed into a straight line.
+  expect(staticRow.trend.from).toBe(body.fromDate);
+  expect(staticRow.trend.to).toBe(body.toDate);
+  expect(staticRow.trend.recs).toHaveLength(15);
+  expect(staticRow.trend.recs.every((value: number | null) => value != null)).toBe(true);
+
   const sourceA = body.summary.bySource.find((item: any) => item.sid === sourceAId);
   expect(sourceA).toMatchObject({
-    monitoredTables: 6,
-    anomalyTables: 6,
+    monitoredTables: 7,
+    anomalyTables: 7,
     anomalyRate: 100,
   });
   expect(sourceA.byType.emptyCollect).toBe(2);
@@ -254,10 +287,13 @@ test('API: missing wins and uses expected calendar days', async ({ request }) =>
   expect(missing.missingDays).toBe(5);
   expect(missing.actualDays).toBeLessThanOrEqual(missing.expectedDays);
   expect(missing.missingDates).toHaveLength(5);
+  expect(missing.trend.recs).toHaveLength(15);
+  expect(missing.trend.recs.filter((value: number | null) => value == null)).toHaveLength(5);
 
   const newlyCreated = rows.find(row => row.sourceTable === 'insight_e2e_new');
   expect(newlyCreated).toBeTruthy();
-  expect(newlyCreated.types).toEqual(['missingCollect']);
+  expect([...newlyCreated.types].sort()).toEqual(['missingCollect', 'reconcileFail']);
+  expect(newlyCreated.reconcileFailDays).toBe(1);
   expect(newlyCreated.expectedDays).toBe(4);
   expect(newlyCreated.actualDays).toBe(3);
   expect(newlyCreated.missingDays).toBe(1);
@@ -268,6 +304,7 @@ test('API: missing wins and uses expected calendar days', async ({ request }) =>
 
   const sourceB = body.summary.bySource.find((item: any) => item.sid === sourceBId);
   expect(sourceB).toMatchObject({ monitoredTables: 2, anomalyTables: 2 });
+  expect(sourceB.byType.reconcileFail).toBe(1);
 
   evidence.apiMissing = {
     expectedDays: missing.expectedDays,
@@ -405,12 +442,36 @@ test('UI: filters by source, switches tabs, links detail and bulk-stops a static
   const staticTid = Number(
     psql("select id from etl_table where source_table='insight_e2e_static'")
   );
+  let insightCalls = 0;
+  page.on('request', request => {
+    if (request.url().includes('/monitor/insights?')) insightCalls++;
+  });
 
   await page.goto(`/data-insight?sources=${sourceAId}`);
   const staticRow = page.getByRole('row', { name: /insight_e2e_static/ });
   await expect(staticRow).toBeVisible({ timeout: 20_000 });
+  // Mount + the server table's first update:options must collapse into one report call.
+  expect(insightCalls).toBe(1);
   await expect(page.getByRole('row', { name: /insight_e2e_high/ })).toBeVisible();
   await expect(page.getByRole('row', { name: /insight_e2e_retired/ })).toHaveCount(0);
+  await expect(page.locator('.insight-sparkline').first()).toBeVisible();
+
+  // Reconcile failures are their own tab and keep the message that explains the diff.
+  await page.getByRole('button', { name: /^对账失败/ }).click();
+  const reconcileRow = page.getByRole('row', { name: /insight_e2e_reconcile/ });
+  await expect(reconcileRow).toBeVisible();
+  await expect(reconcileRow).toContainText('5 rows rejected');
+  await page.getByRole('button', { name: /^全部异常/ }).click();
+
+  // Export-all follows the current filter, not just the visible page.
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出全部' }).click();
+  const download = await downloadPromise;
+  const downloadPath = await download.path();
+  expect(downloadPath).toBeTruthy();
+  const csv = fs.readFileSync(downloadPath as string, 'utf8');
+  expect(csv).toContain('insight_e2e_static');
+  expect(csv).toContain('insight_e2e_reconcile');
 
   // Tab switching keeps the same server-side source filter.
   await page.getByRole('button', { name: /^空采/ }).click();

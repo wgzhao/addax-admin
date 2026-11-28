@@ -321,6 +321,9 @@
             <template #item.timeChange="{ item }">
               {{ sourceTypeCount(item, 'timeChange') }}
             </template>
+            <template #item.reconcile="{ item }">
+              {{ sourceTypeCount(item, 'reconcileFail') }}
+            </template>
           </v-data-table>
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -393,6 +396,8 @@
       :selectable="canSelect"
       :items-per-page-options="[10, 20, 50, 100]"
       item-value="tid"
+      scrollable
+      sticky-first-column
       :empty-title="emptyTitle"
       :empty-description="emptyDescription"
       @update:options="handleOptions"
@@ -412,6 +417,17 @@
             @click="exportCurrentPage"
           >
             导出本页
+          </v-btn>
+          <v-btn
+            size="small"
+            variant="outlined"
+            color="secondary"
+            prepend-icon="mdi-download-multiple"
+            :loading="exporting"
+            :disabled="!total"
+            @click="exportAll"
+          >
+            导出全部
           </v-btn>
         </div>
       </template>
@@ -451,6 +467,24 @@
         </div>
       </template>
 
+      <template #item.trend="{ item }">
+        <InsightSparkline
+          :values="trendValues(item)"
+          :color="
+            activeType === 'timeChange'
+              ? 'rgb(var(--v-theme-indigo))'
+              : 'rgb(var(--v-theme-primary))'
+          "
+          :label="trendLabel(item)"
+        />
+      </template>
+
+      <template #item.reconcileMessage="{ item }">
+        <span class="insight-cell-sub insight-message" :title="item.reconcileMessage || ''">
+          {{ item.reconcileMessage || '-' }}
+        </span>
+      </template>
+
       <template #item.staticDays="{ item }">
         <span :class="{ 'insight-static--risk': (item.staticDays ?? 0) >= 30 }">
           {{ formatStaticDays(item.staticDays) }}
@@ -466,7 +500,7 @@
       </template>
 
       <template #item.window="{ item }">
-        <span class="insight-cell-sub">{{ formatWindow(item) }}</span>
+        <span class="insight-cell-sub insight-window-cell">{{ formatWindow(item) }}</span>
       </template>
 
       <template #item.missingDates="{ item }">
@@ -558,6 +592,13 @@
             <strong>忽略</strong>：只隐藏指定异常类型的提醒，不改变采集；到期后自动恢复提醒。
             维表长期稳定、上游月底才更新等已知情况适合忽略；源端数据不再需要采集时用停采。
           </p>
+          <p>
+            <strong>对账失败</strong>：窗口内最近一次对账结果为 FAIL 的表。失败天数按业务日期去重，
+            最大差异取错误行数；它与缺采可以同时出现，因为对账断言的是读取与写入是否一致。
+          </p>
+          <p>
+            <strong>趋势</strong>：窗口内每日记录数（耗时异常面板显示耗时）；断开的线段表示当天没有统计记录。
+          </p>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -588,6 +629,7 @@
   import InsightBulkStopDialog from '@/components/insight/InsightBulkStopDialog.vue';
   import InsightAckDialog from '@/components/insight/InsightAckDialog.vue';
   import InsightAcksDialog from '@/components/insight/InsightAcksDialog.vue';
+  import InsightSparkline from '@/components/insight/InsightSparkline.vue';
   import MissingDatesDialog from '@/components/insight/MissingDatesDialog.vue';
   import {
     INSIGHT_TABS,
@@ -695,6 +737,7 @@
     { title: '空采', key: 'empty', align: 'end' as const, width: 70 },
     { title: '无变化', key: 'noChange', align: 'end' as const, width: 100 },
     { title: '耗时', key: 'timeChange', align: 'end' as const, width: 80 },
+    { title: '对账', key: 'reconcile', align: 'end' as const, width: 70 },
   ];
 
   function sourceTypeCount(item: InsightSourceSummary, type: InsightType): number {
@@ -1092,9 +1135,20 @@
     missingOpen.value = true;
   }
 
-  function exportCurrentPage() {
-    if (!items.value.length) return;
-    const rows = items.value.map(item => ({
+  function trendValues(item: InsightItem): Array<number | null> {
+    if (!item.trend) return [];
+    return activeType.value === 'timeChange' ? item.trend.secs : item.trend.recs;
+  }
+
+  function trendLabel(item: InsightItem): string {
+    const values = trendValues(item);
+    const last = [...values].reverse().find(value => value != null);
+    const metric = activeType.value === 'timeChange' ? '耗时' : '记录数';
+    return `${item.sourceTable} ${metric}趋势，最近 ${last ?? '无数据'}`;
+  }
+
+  function toExportRows(rows: InsightItem[]) {
+    return rows.map(item => ({
       表ID: item.tid,
       采集源: item.sourceName,
       源库表: `${item.sourceDb}.${item.sourceTable}`,
@@ -1107,13 +1161,55 @@
       缺采天数: item.missingDays ?? '',
       变化率: item.changeRatePct ?? '',
       耗时变动率: item.timeChangeRatePct ?? '',
+      对账失败天数: item.reconcileFailDays ?? '',
+      对账最大差异: item.reconcileDiff ?? '',
+      对账说明: item.reconcileMessage ?? '',
       窗口: formatWindow(item),
     }));
-    const csvHeaders = Object.keys(rows[0]).map(key => ({ title: key, key }));
-    downloadCsv(
-      `insight-${activeType.value}-${data.value?.bizDate || 'export'}`,
-      buildCsv(csvHeaders, rows)
+  }
+
+  function downloadInsightRows(rows: InsightItem[], name: string) {
+    if (!rows.length) return;
+    const exported = toExportRows(rows);
+    const csvHeaders = Object.keys(exported[0]).map(key => ({ title: key, key }));
+    downloadCsv(name, buildCsv(csvHeaders, exported));
+  }
+
+  function exportCurrentPage() {
+    downloadInsightRows(
+      items.value,
+      `insight-${activeType.value}-${data.value?.bizDate || 'export'}`
     );
+  }
+
+  const exporting = ref(false);
+
+  async function exportAll() {
+    if (!total.value) return;
+    exporting.value = true;
+    try {
+      const collected: InsightItem[] = [];
+      const size = 200;
+      for (let pageNumber = 0; pageNumber < 50; pageNumber++) {
+        const response = await monitorService.insightReport({
+          ...currentParams(),
+          page: pageNumber,
+          pageSize: size,
+        });
+        collected.push(...response.items);
+        if (collected.length >= response.total || response.items.length === 0) break;
+      }
+      downloadInsightRows(
+        collected,
+        `insight-all-${activeType.value}-${data.value?.bizDate || 'export'}`
+      );
+      notify(`已导出 ${collected.length} 条`, 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(`导出失败：${message}`, 'error');
+    } finally {
+      exporting.value = false;
+    }
   }
 
   async function loadOptions() {
@@ -1200,7 +1296,9 @@
   onMounted(() => {
     loadOptions();
     loadAcks();
-    fetchData(false, true);
+    // The server table also emits update:options on mount; dedupe by params so the page
+    // issues one report request, not two.
+    fetchData(false, false);
   });
 </script>
 
@@ -1431,6 +1529,10 @@
     gap: 8px;
   }
 
+  .insight-page :deep(.v-data-table th) {
+    white-space: nowrap;
+  }
+
   .insight-table-header {
     display: flex;
     flex-wrap: wrap;
@@ -1458,6 +1560,17 @@
     display: block;
     font-size: 12px;
     color: var(--ds-text-3);
+  }
+
+  .insight-message {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .insight-window-cell {
+    white-space: nowrap;
   }
 
   .insight-type-cell {

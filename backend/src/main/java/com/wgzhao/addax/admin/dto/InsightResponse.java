@@ -71,7 +71,30 @@ public record InsightResponse(
         String firstMissingDate,
         String lastMissingDate,
         String lastCollectDate,
-        List<String> missingDates)
+        List<String> missingDates,
+        Integer reconcileFailDays,
+        String reconcileLastDate,
+        Long reconcileDiff,
+        String reconcileMessage,
+        Trend trend)
+    {
+        public Item withTrend(Trend value)
+        {
+            return new Item(
+                tid, sid, sourceName, sourceDb, sourceTable, targetId, targetType, targetName,
+                targetDb, targetTable, writeMode, status, types, severity, staticDays,
+                lastSuccessBizDate, startDate, endDate, dayCount, zeroDays, minRecs, maxRecs,
+                changeRatePct, minSecs, maxSecs, timeChangeRatePct, expectedDays, actualDays,
+                missingDays, firstMissingDate, lastMissingDate, lastCollectDate, missingDates,
+                reconcileFailDays, reconcileLastDate, reconcileDiff, reconcileMessage, value);
+        }
+    }
+
+    /**
+     * Compact per-table series for the row sparkline. Missing days are null so the UI can show
+     * gaps instead of connecting across days when nothing was collected.
+     */
+    public record Trend(String from, String to, List<Long> recs, List<Integer> secs)
     {
     }
 }

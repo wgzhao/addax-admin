@@ -11,6 +11,7 @@ export const INSIGHT_TABS: { key: InsightTabKey; label: string }[] = [
   { key: 'lowChange', label: '低变化' },
   { key: 'highChange', label: '高变化' },
   { key: 'timeChange', label: '耗时异常' },
+  { key: 'reconcileFail', label: '对账失败' },
 ];
 
 export const TYPE_META: Record<InsightType, { label: string; color: string; icon: string }> = {
@@ -20,6 +21,7 @@ export const TYPE_META: Record<InsightType, { label: string; color: string; icon
   lowChange: { label: '低变化', color: 'amber-darken-2', icon: 'mdi-trending-flat' },
   highChange: { label: '高变化', color: 'deep-purple', icon: 'mdi-trending-up' },
   timeChange: { label: '耗时异常', color: 'indigo', icon: 'mdi-timer-alert-outline' },
+  reconcileFail: { label: '对账失败', color: 'pink-darken-2', icon: 'mdi-scale-balance' },
 };
 
 export const WRITE_MODE_LABEL: Record<string, string> = {
@@ -99,29 +101,34 @@ export function buildInsightHeaders(tab: InsightTabKey): DataTableHeader[] {
   ];
 
   if (tab === 'all') {
-    headers.push({ title: '异常', key: 'types', align: 'start', width: 230, sortable: false });
+    headers.push({ title: '异常', key: 'types', align: 'start', width: 250, sortable: false });
+    headers.push({ title: '趋势', key: 'trend', align: 'start', width: 130, sortable: false });
     headers.push({ title: '静态天数', key: 'staticDays', align: 'end', width: 100 });
     headers.push({ title: '缺采天数', key: 'missingDays', align: 'end', width: 100 });
-    headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 120 });
+    headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 130 });
   } else if (tab === 'noChange') {
+    headers.push({ title: '趋势', key: 'trend', align: 'start', width: 130, sortable: false });
     headers.push({ title: '记录数', key: 'maxRecs', align: 'end', width: 110 });
     headers.push({ title: '采集天数', key: 'dayCount', align: 'end', width: 100 });
     headers.push({ title: '窗口', key: 'window', align: 'start', width: 190, sortable: false });
     headers.push({ title: '静态天数', key: 'staticDays', align: 'end', width: 110 });
     headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 130 });
   } else if (tab === 'emptyCollect') {
+    headers.push({ title: '趋势', key: 'trend', align: 'start', width: 130, sortable: false });
     headers.push({ title: '空采天数', key: 'zeroDays', align: 'end', width: 110 });
     headers.push({ title: '采集天数', key: 'dayCount', align: 'end', width: 100 });
     headers.push({ title: '最大记录数', key: 'maxRecs', align: 'end', width: 110 });
     headers.push({ title: '窗口', key: 'window', align: 'start', width: 190, sortable: false });
     headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 130 });
   } else if (tab === 'lowChange' || tab === 'highChange') {
+    headers.push({ title: '趋势', key: 'trend', align: 'start', width: 130, sortable: false });
     headers.push({ title: '最小记录数', key: 'minRecs', align: 'end', width: 110 });
     headers.push({ title: '最大记录数', key: 'maxRecs', align: 'end', width: 110 });
     headers.push({ title: '变化率', key: 'changeRatePct', align: 'end', width: 100 });
     headers.push({ title: '采集天数', key: 'dayCount', align: 'end', width: 100 });
     headers.push({ title: '静态天数', key: 'staticDays', align: 'end', width: 110 });
   } else if (tab === 'timeChange') {
+    headers.push({ title: '趋势', key: 'trend', align: 'start', width: 130, sortable: false });
     headers.push({ title: '最小耗时(s)', key: 'minSecs', align: 'end', width: 110 });
     headers.push({ title: '最大耗时(s)', key: 'maxSecs', align: 'end', width: 110 });
     headers.push({ title: '变动率', key: 'timeChangeRatePct', align: 'end', width: 100 });
@@ -135,6 +142,12 @@ export function buildInsightHeaders(tab: InsightTabKey): DataTableHeader[] {
     headers.push({ title: '最近缺失', key: 'lastMissingDate', align: 'start', width: 120 });
     headers.push({ title: '缺失日期', key: 'missingDates', align: 'start', width: 300, sortable: false });
     headers.push({ title: '最近采集', key: 'lastCollectDate', align: 'start', width: 120 });
+  } else if (tab === 'reconcileFail') {
+    headers.push({ title: '失败天数', key: 'reconcileFailDays', align: 'end', width: 110 });
+    headers.push({ title: '最大差异', key: 'reconcileDiff', align: 'end', width: 110 });
+    headers.push({ title: '最近失败', key: 'reconcileLastDate', align: 'start', width: 120 });
+    headers.push({ title: '说明', key: 'reconcileMessage', align: 'start', width: 320, sortable: false });
+    headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 130 });
   }
 
   headers.push({ title: '操作', key: 'actions', align: 'center', width: 190, sortable: false });

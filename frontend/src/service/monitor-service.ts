@@ -8,7 +8,15 @@ export type InsightType =
   | 'noChange'
   | 'lowChange'
   | 'highChange'
-  | 'timeChange';
+  | 'timeChange'
+  | 'reconcileFail';
+
+export interface InsightTrend {
+  from: string;
+  to: string;
+  recs: (number | null)[];
+  secs: (number | null)[];
+}
 
 export interface InsightItem {
   tid: number;
@@ -44,6 +52,11 @@ export interface InsightItem {
   lastMissingDate: string | null;
   lastCollectDate: string | null;
   missingDates: string[];
+  reconcileFailDays: number | null;
+  reconcileLastDate: string | null;
+  reconcileDiff: number | null;
+  reconcileMessage: string | null;
+  trend: InsightTrend | null;
 }
 
 export interface InsightSourceSummary {

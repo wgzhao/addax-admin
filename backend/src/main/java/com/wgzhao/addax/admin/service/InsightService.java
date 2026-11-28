@@ -42,9 +42,11 @@ public class InsightService
     public static final String TYPE_LOW_CHANGE = "lowChange";
     public static final String TYPE_HIGH_CHANGE = "highChange";
     public static final String TYPE_TIME_CHANGE = "timeChange";
+    public static final String TYPE_RECONCILE = "reconcileFail";
 
     private static final List<String> ALL_TYPES = List.of(
-        TYPE_MISSING, TYPE_EMPTY, TYPE_NO_CHANGE, TYPE_LOW_CHANGE, TYPE_HIGH_CHANGE, TYPE_TIME_CHANGE);
+        TYPE_MISSING, TYPE_EMPTY, TYPE_NO_CHANGE, TYPE_LOW_CHANGE, TYPE_HIGH_CHANGE,
+        TYPE_TIME_CHANGE, TYPE_RECONCILE);
 
     // Enough history to tell "stopped changing two months ago" from "changed last week"; the
     // lookback is restricted to tables already flagged in the window, so the cost stays bounded.
@@ -94,6 +96,7 @@ public class InsightService
         collect(builders, queryLowChange(window, filter, query.minDays(), query.lowRate()), TYPE_LOW_CHANGE);
         collect(builders, queryHighChange(window, filter, query.minDays(), query.highRate()), TYPE_HIGH_CHANGE);
         collect(builders, queryTimeChange(window, filter, query.minDays(), query.timeRate()), TYPE_TIME_CHANGE);
+        collect(builders, queryReconcileFail(window, filter), TYPE_RECONCILE);
         collectMissing(builders, window, filter, query);
 
         // A table that owes collection days must not also be labelled "no change" or "low
@@ -101,7 +104,9 @@ public class InsightService
         // otherwise be invited to stop a table that actually stopped producing.
         for (ItemBuilder builder : builders.values()) {
             if (builder.types.contains(TYPE_MISSING)) {
-                builder.types.retainAll(Set.of(TYPE_MISSING));
+                // Reconcile failures are an independent read/write assertion; keep them visible
+                // next to a missing-day signal instead of hiding one behind the other.
+                builder.types.retainAll(Set.of(TYPE_MISSING, TYPE_RECONCILE));
             }
         }
 
@@ -130,6 +135,7 @@ public class InsightService
         long offset = (long) page * pageSize;
         int fromIndex = (int) Math.min(items.size(), offset);
         int toIndex = (int) Math.min(items.size(), offset + pageSize);
+        List<InsightResponse.Item> pageItems = withTrends(items.subList(fromIndex, toIndex), window);
 
         InsightResponse.Summary summary = new InsightResponse.Summary(
             countMonitored(filter),
@@ -144,7 +150,7 @@ public class InsightService
             window.to().toString(),
             window.days(),
             summary,
-            items.subList(fromIndex, toIndex),
+            pageItems,
             page,
             pageSize,
             items.size());
@@ -301,6 +307,99 @@ public class InsightService
         return jdbcTemplate.queryForList(sql, params.toArray());
     }
 
+    private List<Map<String, Object>> queryReconcileFail(Window window, Filter filter)
+    {
+        String sql = """
+            with latest as (
+              select distinct on (tid, biz_date) tid, biz_date, status, diff, message, created_at
+              from etl_reconcile
+              where biz_date >= ?::date and biz_date <= ?::date
+              order by tid, biz_date desc, created_at desc, id desc
+            ),
+            fail as (
+              select tid,
+                     count(*) as fail_days,
+                     max(biz_date) as last_fail_date,
+                     max(abs(coalesce(diff, 0))) as max_diff,
+                     (array_agg(message order by biz_date desc, created_at desc))[1] as last_message
+              from latest
+              where status = 'FAIL'
+              group by tid
+            )
+            select %s, f.fail_days, f.last_fail_date, f.max_diff, f.last_message
+            from fail f
+            join vw_etl_table_with_source v on v.id = f.tid
+            where 1 = 1 %s
+            order by f.fail_days desc, f.last_fail_date desc, v.id
+            """.formatted(COMMON_COLUMNS, filter.where());
+        List<Object> params = new ArrayList<>();
+        params.add(window.from());
+        params.add(window.to());
+        params.addAll(filter.params());
+        return jdbcTemplate.queryForList(sql, params.toArray());
+    }
+
+    /**
+     * Trends are attached after pagination so a page never pays for series it will not render.
+     * Nulls preserve days with no statistic, which is exactly the gap the sparkline should show.
+     */
+    private List<InsightResponse.Item> withTrends(List<InsightResponse.Item> items, Window window)
+    {
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        List<Long> tids = items.stream().map(InsightResponse.Item::tid).toList();
+        String placeholders = tids.stream().map(id -> "?").collect(Collectors.joining(","));
+        String sql = """
+            with daily as (
+              select distinct on (tid, biz_date) tid, biz_date, total_recs, take_secs
+              from etl_statistic
+              where biz_date >= ?::date and biz_date <= ?::date
+                and tid in (%s)
+              order by tid, biz_date desc, start_at desc nulls last, id desc
+            )
+            select tid, biz_date, total_recs, take_secs
+            from daily
+            order by tid, biz_date
+            """.formatted(placeholders);
+        List<Object> params = new ArrayList<>();
+        params.add(window.from());
+        params.add(window.to());
+        params.addAll(tids);
+
+        Map<Long, Map<LocalDate, Object[]>> series = new HashMap<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql, params.toArray())) {
+            long tid = ((Number) row.get("tid")).longValue();
+            LocalDate date = toLocalDate(row.get("biz_date"));
+            if (date == null) {
+                continue;
+            }
+            series.computeIfAbsent(tid, key -> new HashMap<>())
+                .put(date, new Object[] {toLong(row.get("total_recs")), toInteger(row.get("take_secs"))});
+        }
+
+        List<InsightResponse.Item> result = new ArrayList<>(items.size());
+        for (InsightResponse.Item item : items) {
+            Map<LocalDate, Object[]> byDate = series.get(item.tid());
+            if (byDate == null) {
+                result.add(item);
+                continue;
+            }
+            List<Long> recs = new ArrayList<>();
+            List<Integer> secs = new ArrayList<>();
+            LocalDate date = window.from();
+            while (!date.isAfter(window.to())) {
+                Object[] point = byDate.get(date);
+                recs.add(point == null ? null : (Long) point[0]);
+                secs.add(point == null ? null : (Integer) point[1]);
+                date = date.plusDays(1);
+            }
+            result.add(item.withTrend(new InsightResponse.Trend(
+                window.from().toString(), window.to().toString(), recs, secs)));
+        }
+        return result;
+    }
+
     private void collectMissing(Map<Long, ItemBuilder> builders, Window window, Filter filter, InsightQuery query)
     {
         LocalDate bizDate = window.to();
@@ -454,6 +553,7 @@ public class InsightService
                     builder.timeChangeRatePct = toDouble(row.get("time_change_rate_pct"));
                 }
                 case TYPE_MISSING -> builder.fillMissing(row);
+                case TYPE_RECONCILE -> builder.fillReconcile(row);
                 default -> {
                 }
             }
@@ -568,7 +668,12 @@ public class InsightService
             builder.firstMissingDate,
             builder.lastMissingDate,
             builder.lastCollectDate,
-            builder.missingDates);
+            builder.missingDates,
+            builder.reconcileFailDays,
+            builder.reconcileLastDate,
+            builder.reconcileDiff,
+            builder.reconcileMessage,
+            null);
     }
 
     /**
@@ -589,6 +694,7 @@ public class InsightService
                     : builder.staticDays >= 90 ? 85 : builder.staticDays >= 30 ? 70 : 50;
                 case TYPE_HIGH_CHANGE -> builder.changeRatePct != null && builder.changeRatePct >= 100 ? 65 : 55;
                 case TYPE_TIME_CHANGE -> builder.timeChangeRatePct != null && builder.timeChangeRatePct >= 200 ? 55 : 45;
+                case TYPE_RECONCILE -> builder.reconcileFailDays != null && builder.reconcileFailDays >= 3 ? 95 : 90;
                 case TYPE_LOW_CHANGE -> 40;
                 default -> 0;
             };
@@ -611,6 +717,9 @@ public class InsightService
         }
         if (item.timeChangeRatePct() != null) {
             impact = Math.max(impact, item.timeChangeRatePct());
+        }
+        if (item.reconcileFailDays() != null) {
+            impact = Math.max(impact, item.reconcileFailDays());
         }
         if (item.dayCount() != null) {
             impact = Math.max(impact, item.dayCount());
@@ -1089,6 +1198,10 @@ public class InsightService
         private String lastMissingDate;
         private String lastCollectDate;
         private List<String> missingDates = List.of();
+        private Integer reconcileFailDays;
+        private String reconcileLastDate;
+        private Long reconcileDiff;
+        private String reconcileMessage;
 
         private ItemBuilder(long tid)
         {
@@ -1176,6 +1289,22 @@ public class InsightService
             }
             if (missingDates.isEmpty()) {
                 missingDates = splitMissingDates(row.get("missing_dates"));
+            }
+        }
+
+        private void fillReconcile(Map<String, Object> row)
+        {
+            if (reconcileFailDays == null) {
+                reconcileFailDays = toInteger(row.get("fail_days"));
+            }
+            if (reconcileLastDate == null) {
+                reconcileLastDate = toDateString(row.get("last_fail_date"));
+            }
+            if (reconcileDiff == null) {
+                reconcileDiff = toLong(row.get("max_diff"));
+            }
+            if (reconcileMessage == null) {
+                reconcileMessage = (String) row.get("last_message");
             }
         }
     }
