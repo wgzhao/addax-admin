@@ -127,10 +127,6 @@ export function useInsightReport() {
       dbTypes: filters.value.dbTypes.join(','),
       keyword: filters.value.keyword.trim(),
       types: activeType.value === 'all' ? '' : activeType.value,
-      lowRate: safeNumber(filters.value.lowRate, 2, 0, 100000),
-      highRate: safeNumber(filters.value.highRate, 40, 0, 100000),
-      timeRate: safeNumber(filters.value.timeRate, 40, 0, 100000),
-      minDays: safeNumber(filters.value.minDays, 2, 1, 365),
       minStaticDays: safeNumber(filters.value.minStaticDays, 0, 0, 3650),
       page: page.value - 1,
       pageSize: pageSize.value,
@@ -233,15 +229,6 @@ export function useInsightReport() {
       }
       filters.value.days = Math.floor(days);
     }
-    for (const key of ['lowRate', 'highRate', 'timeRate'] as const) {
-      const value = Number(filters.value[key]);
-      if (!Number.isFinite(value) || value < 0) {
-        notify('阈值必须是不小于 0 的数字', 'warning');
-        return;
-      }
-      filters.value[key] = value;
-    }
-    filters.value.minDays = Math.max(1, Math.floor(Number(filters.value.minDays) || 1));
     search();
   }
 

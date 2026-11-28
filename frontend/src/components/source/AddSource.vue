@@ -101,6 +101,84 @@
             </div>
           </section>
 
+          <section id="section-quality" class="source-section source-section--wide">
+            <header class="section-head">
+              <span class="source-section__icon">
+                <v-icon size="16">mdi-chart-box-outline</v-icon>
+              </span>
+              <div class="section-heading">
+                <h3>数据质量阈值</h3>
+                <p>数据洞察按采集源判定异常；留空使用平台默认（2% / 40% / 40% / 2 天）</p>
+              </div>
+            </header>
+
+            <div class="field-grid">
+              <div class="field">
+                <label class="field-label" for="src-low-rate">低变化率阈值(%)</label>
+                <v-text-field
+                  id="src-low-rate"
+                  v-model.number="sourceItem.insightConfig.lowRate"
+                  type="number"
+                  min="0"
+                  placeholder="默认 2"
+                  :rules="[rateRule]"
+                  variant="outlined"
+                  density="compact"
+                  hide-details="auto"
+                />
+                <p class="field-help">变化率大于 0 且低于该值视为低变化</p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="src-high-rate">高变化率阈值(%)</label>
+                <v-text-field
+                  id="src-high-rate"
+                  v-model.number="sourceItem.insightConfig.highRate"
+                  type="number"
+                  min="0"
+                  placeholder="默认 40"
+                  :rules="[rateRule]"
+                  variant="outlined"
+                  density="compact"
+                  hide-details="auto"
+                />
+                <p class="field-help">变化率高于该值视为高变化</p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="src-time-rate">耗时变动率阈值(%)</label>
+                <v-text-field
+                  id="src-time-rate"
+                  v-model.number="sourceItem.insightConfig.timeRate"
+                  type="number"
+                  min="0"
+                  placeholder="默认 40"
+                  :rules="[rateRule]"
+                  variant="outlined"
+                  density="compact"
+                  hide-details="auto"
+                />
+                <p class="field-help">采集耗时变动超过该值视为异常</p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="src-min-days">最少有记录天数</label>
+                <v-text-field
+                  id="src-min-days"
+                  v-model.number="sourceItem.insightConfig.minDays"
+                  type="number"
+                  min="1"
+                  placeholder="默认 2"
+                  :rules="[minDaysRule]"
+                  variant="outlined"
+                  density="compact"
+                  hide-details="auto"
+                />
+                <p class="field-help">窗口内至少多少天有记录才参与趋势判定</p>
+              </div>
+            </div>
+          </section>
+
           <section id="section-connection" class="source-section source-section--connection">
             <header class="section-head">
               <span class="source-section__icon">
@@ -486,6 +564,7 @@
     remark: '',
     enabled: true,
     maxConcurrency: 10,
+    insightConfig: { lowRate: 2, highRate: 40, timeRate: 40, minDays: 2 },
   };
 
   const sourceItem = ref<EtlSource>({ ...defaultSourceItem });
@@ -535,6 +614,18 @@
     return timeRegex.test(value) || '时间格式不正确，请使用 HH:mm 或 HH:mm:ss 格式（如：08:30）';
   };
 
+  const rateRule = (value: unknown) => {
+    if (value === '' || value == null) return true;
+    const number = Number(value);
+    return (Number.isFinite(number) && number >= 0) || '阈值必须是不小于 0 的数字';
+  };
+
+  const minDaysRule = (value: unknown) => {
+    if (value === '' || value == null) return true;
+    const number = Number(value);
+    return (Number.isInteger(number) && number >= 1) || '最少天数必须是不小于 1 的整数';
+  };
+
   const timeError = computed(() => {
     if (!sourceItem.value.startAt) return [];
     const timeRegex = /^([0-1][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/;
@@ -578,6 +669,18 @@
     if (sourceItem.value.startAt) {
       sourceItem.value.startAt = formatTimeInput(sourceItem.value.startAt);
     }
+
+    const quality = sourceItem.value.insightConfig ?? {};
+    const numberOrDefault = (value: unknown, fallback: number) => {
+      const parsed = Number(value);
+      return value === '' || value == null || !Number.isFinite(parsed) ? fallback : parsed;
+    };
+    sourceItem.value.insightConfig = {
+      lowRate: numberOrDefault(quality.lowRate, 2),
+      highRate: numberOrDefault(quality.highRate, 40),
+      timeRate: numberOrDefault(quality.timeRate, 40),
+      minDays: Math.max(1, Math.floor(numberOrDefault(quality.minDays, 2))),
+    };
 
     try {
       applyConnectConfig();
@@ -649,6 +752,10 @@
       ...defaultSourceItem,
       ...cloneData,
       calendar: cloneData.calendar ?? '',
+      insightConfig: {
+        ...defaultSourceItem.insightConfig,
+        ...(cloneData.insightConfig ?? {}),
+      },
       id: 0,
     };
     syncConnectForm();
@@ -671,7 +778,14 @@
         .get(Number(props.sid))
         .then(resp => {
           // null 表示自然日，转成空串才能命中下拉项，否则会显示成原始值
-          sourceItem.value = { ...resp, calendar: resp.calendar ?? '' };
+          sourceItem.value = {
+            ...resp,
+            calendar: resp.calendar ?? '',
+            insightConfig: {
+              ...defaultSourceItem.insightConfig,
+              ...(resp.insightConfig ?? {}),
+            },
+          };
           syncConnectForm();
           markClean();
         })

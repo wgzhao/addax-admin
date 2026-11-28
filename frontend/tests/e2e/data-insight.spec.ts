@@ -383,6 +383,41 @@ test('API: source, target, calendar, keyword, static-days, range and paging filt
   };
 });
 
+test('API: source thresholds drive low/high/runtime/min-days classification', async ({
+  request,
+}) => {
+  psql(`update etl_source set insight_config='{"lowRate":0.4}' where name='Insight E2E Source A'`);
+  const tightLow = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(tightLow.summary.byType.lowChange).toBe(0);
+  expect(tightLow.summary.byType.highChange).toBe(1);
+
+  // A source-level min-days above the 15-day window removes every trend signal but leaves
+  // the reconcile assertion (which has no day-count threshold) intact.
+  psql(`update etl_source set insight_config='{"minDays":16}' where name='Insight E2E Source A'`);
+  const noTrend = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(noTrend.summary.byType).toMatchObject({
+    missingCollect: 0,
+    emptyCollect: 0,
+    noChange: 0,
+    lowChange: 0,
+    highChange: 0,
+    timeChange: 0,
+    reconcileFail: 1,
+  });
+  expect(noTrend.summary.anomalyTables).toBe(1);
+
+  psql(`update etl_source set insight_config=null where name='Insight E2E Source A'`);
+  const restored = await insightApi(request, `days=15&pageSize=100&sourceIds=${sourceAId}`);
+  expect(restored.summary.byType.lowChange).toBe(1);
+  expect(restored.summary.byType.reconcileFail).toBe(1);
+
+  evidence.apiThresholds = {
+    tightLow: tightLow.summary.byType.lowChange,
+    noTrendAnomalies: noTrend.summary.anomalyTables,
+    restoredLow: restored.summary.byType.lowChange,
+  };
+});
+
 test('API: acknowledgement suppresses one type, expires and can be revoked', async ({
   request,
 }) => {
@@ -434,6 +469,29 @@ test('API: acknowledgement suppresses one type, expires and can be revoked', asy
     restoredNoChange: restored.summary.byType.noChange,
     expiredVisible: true,
   };
+});
+
+test('UI: source editor owns the quality thresholds', async ({ page }) => {
+  try {
+    await page.goto('/source');
+    const row = page.getByRole('row', { name: /Insight E2E Source A/ });
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await row.getByRole('button', { name: /编辑/ }).click();
+
+    await expect(page.getByText('数据质量阈值')).toBeVisible({ timeout: 20_000 });
+    await page.locator('#src-low-rate').fill('0.4');
+    await page.getByRole('button', { name: '保存修改' }).click();
+    await expect(page.getByText('保存成功')).toBeVisible({ timeout: 20_000 });
+
+    expect(
+      psql(
+        "select coalesce(insight_config->>'lowRate','') from etl_source where name='Insight E2E Source A'"
+      )
+    ).toBe('0.4');
+    evidence.uiThresholds = { lowRate: '0.4' };
+  } finally {
+    psql(`update etl_source set insight_config=null where name='Insight E2E Source A'`);
+  }
 });
 
 test('UI: filters by source, switches tabs, links detail and bulk-stops a static table', async ({

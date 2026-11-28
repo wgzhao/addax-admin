@@ -55,10 +55,6 @@ public class MonitorController
      * @param dbTypes     源端类型，逗号分隔
      * @param keyword     按源库/源表/目标库/目标表/采集源名称/表 ID 匹配
      * @param types       限定异常类型，逗号分隔；空表示全部
-     * @param lowRate     低变化率阈值（%）
-     * @param highRate    高变化率阈值（%）
-     * @param timeRate    耗时变动率阈值（%）
-     * @param minDays     参与判定的最少有记录天数
      * @param minStaticDays 无变化表的最小静态天数；0 表示不过滤
      * @param page        页码，从 0 开始
      * @param pageSize    每页条数
@@ -78,10 +74,6 @@ public class MonitorController
         @RequestParam(value = "dbTypes", required = false) String dbTypes,
         @RequestParam(value = "keyword", required = false) String keyword,
         @RequestParam(value = "types", required = false) String types,
-        @RequestParam(value = "lowRate", defaultValue = "2") double lowRate,
-        @RequestParam(value = "highRate", defaultValue = "40") double highRate,
-        @RequestParam(value = "timeRate", defaultValue = "40") double timeRate,
-        @RequestParam(value = "minDays", defaultValue = "2") int minDays,
         @RequestParam(value = "minStaticDays", defaultValue = "0") int minStaticDays,
         @RequestParam(value = "page", defaultValue = "0") int page,
         @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
@@ -104,10 +96,6 @@ public class MonitorController
             parseStrings(calendars),
             parseStrings(dbTypes),
             keyword,
-            Math.max(0, lowRate),
-            Math.max(0, highRate),
-            Math.max(0, timeRate),
-            Math.max(1, minDays),
             Math.max(0, minStaticDays),
             parseStrings(types),
             Math.max(0, page),

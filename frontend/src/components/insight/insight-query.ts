@@ -14,10 +14,6 @@ export interface InsightFilters {
   calendars: string[];
   dbTypes: string[];
   keyword: string;
-  lowRate: number;
-  highRate: number;
-  timeRate: number;
-  minDays: number;
   minStaticDays: number;
 }
 
@@ -32,10 +28,6 @@ export function defaultInsightFilters(): InsightFilters {
     calendars: [],
     dbTypes: [],
     keyword: '',
-    lowRate: 2,
-    highRate: 40,
-    timeRate: 40,
-    minDays: 2,
     minStaticDays: 0,
   };
 }
@@ -85,10 +77,6 @@ export function queryToInsightFilters(query: LocationQuery): InsightFilters {
     calendars: splitCsv(query.calendars),
     dbTypes: splitCsv(query.dbTypes),
     keyword: firstText(query.q),
-    lowRate: parseNumber(query.lowRate, defaults.lowRate),
-    highRate: parseNumber(query.highRate, defaults.highRate),
-    timeRate: parseNumber(query.timeRate, defaults.timeRate),
-    minDays: parseNumber(query.minDays, defaults.minDays),
     minStaticDays: parseNumber(query.minStaticDays, defaults.minStaticDays),
   };
 }
@@ -113,10 +101,6 @@ export function insightFiltersToQuery(input: InsightFilters): Record<string, str
   if (input.calendars.length) query.calendars = [...input.calendars].sort().join(',');
   if (input.dbTypes.length) query.dbTypes = [...input.dbTypes].sort().join(',');
   if (input.keyword.trim()) query.q = input.keyword.trim();
-  if (input.lowRate !== 2) query.lowRate = String(input.lowRate);
-  if (input.highRate !== 40) query.highRate = String(input.highRate);
-  if (input.timeRate !== 40) query.timeRate = String(input.timeRate);
-  if (input.minDays !== 2) query.minDays = String(input.minDays);
   if (input.minStaticDays > 0) query.minStaticDays = String(input.minStaticDays);
   return query;
 }
@@ -165,13 +149,6 @@ export function insightFilterChips(
       text: `≥ ${filters.minStaticDays} 天`,
     });
   }
-  if (filters.lowRate !== 2 || filters.highRate !== 40 || filters.timeRate !== 40) {
-    chips.push({
-      key: 'thresholds',
-      label: '阈值',
-      text: `低 ${filters.lowRate}% / 高 ${filters.highRate}% / 耗时 ${filters.timeRate}%`,
-    });
-  }
   return chips;
 }
 
@@ -202,11 +179,6 @@ export function clearInsightChip(filters: InsightFilters, key: string): void {
       break;
     case 'minStaticDays':
       filters.minStaticDays = 0;
-      break;
-    case 'thresholds':
-      filters.lowRate = 2;
-      filters.highRate = 40;
-      filters.timeRate = 40;
       break;
   }
 }

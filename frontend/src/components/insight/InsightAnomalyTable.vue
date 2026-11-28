@@ -125,7 +125,7 @@
 
       <template #item.actions="{ item }">
         <div class="insight-row-actions">
-          <router-link class="insight-link" :to="`/table/detail/${item.tid}`">详情</router-link>
+          <router-link class="insight-link" :to="detailLink(item)">详情</router-link>
           <v-btn
             v-if="canOperate(item)"
             size="x-small"
@@ -211,6 +211,14 @@
       : `当前筛选下没有${activeTabLabel.value}异常`
   );
   const emptyDescription = '这是一个好信号；可以放宽筛选条件查看其他范围。';
+
+  function detailLink(item: InsightItem): string {
+    // Reconcile history and rerun belong to the table detail page; take the operator there
+    // directly instead of making them open the default tab and find it.
+    return item.types.includes('reconcileFail')
+      ? `/table/detail/${item.tid}?tab=reconcile`
+      : `/table/detail/${item.tid}`;
+  }
 
   function canOperate(item: InsightItem): boolean {
     return authStore.canWrite || authStore.canOperateSource(item.sid);

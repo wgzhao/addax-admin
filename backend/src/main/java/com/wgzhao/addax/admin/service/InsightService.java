@@ -53,6 +53,7 @@ public class InsightService
     private static final int LOOKBACK_DAYS = 180;
     private static final int MAX_WINDOW_DAYS = 365;
     private static final int MAX_PAGE_SIZE = 200;
+    private static final Thresholds DEFAULT_THRESHOLDS = new Thresholds(2, 40, 40, 2);
 
     private static final String COMMON_COLUMNS = """
         v.id as tid,
@@ -90,12 +91,18 @@ public class InsightService
         Window window = resolveWindow(query, bizDate);
         Filter filter = buildFilter(query);
 
+        Map<Integer, Thresholds> thresholds = loadThresholds();
         Map<Long, ItemBuilder> builders = new LinkedHashMap<>();
-        collect(builders, queryNoChange(window, filter, query.minDays()), TYPE_NO_CHANGE);
-        collect(builders, queryEmptyCollect(window, filter, query.minDays()), TYPE_EMPTY);
-        collect(builders, queryLowChange(window, filter, query.minDays(), query.lowRate()), TYPE_LOW_CHANGE);
-        collect(builders, queryHighChange(window, filter, query.minDays(), query.highRate()), TYPE_HIGH_CHANGE);
-        collect(builders, queryTimeChange(window, filter, query.minDays(), query.timeRate()), TYPE_TIME_CHANGE);
+        collect(builders, filterByThresholds(queryNoChange(window, filter), TYPE_NO_CHANGE, thresholds),
+            TYPE_NO_CHANGE);
+        collect(builders, filterByThresholds(queryEmptyCollect(window, filter), TYPE_EMPTY, thresholds),
+            TYPE_EMPTY);
+        collect(builders, filterByThresholds(queryLowChange(window, filter), TYPE_LOW_CHANGE, thresholds),
+            TYPE_LOW_CHANGE);
+        collect(builders, filterByThresholds(queryHighChange(window, filter), TYPE_HIGH_CHANGE, thresholds),
+            TYPE_HIGH_CHANGE);
+        collect(builders, filterByThresholds(queryTimeChange(window, filter), TYPE_TIME_CHANGE, thresholds),
+            TYPE_TIME_CHANGE);
         collect(builders, queryReconcileFail(window, filter), TYPE_RECONCILE);
         collectMissing(builders, window, filter, query);
 
@@ -156,7 +163,7 @@ public class InsightService
             items.size());
     }
 
-    private List<Map<String, Object>> queryNoChange(Window window, Filter filter, int minDays)
+    private List<Map<String, Object>> queryNoChange(Window window, Filter filter)
     {
         String sql = """
             with %s,
@@ -171,17 +178,17 @@ public class InsightService
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= ? and min(d.total_recs) = max(d.total_recs) and max(d.total_recs) > 0
+              having count(*) >= 1 and min(d.total_recs) = max(d.total_recs) and max(d.total_recs) > 0
             )
             select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs
             from agg a
             join vw_etl_table_with_source v on v.id = a.tid
             order by a.max_recs desc, v.id
             """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter, minDays).toArray());
+        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
 
-    private List<Map<String, Object>> queryEmptyCollect(Window window, Filter filter, int minDays)
+    private List<Map<String, Object>> queryEmptyCollect(Window window, Filter filter)
     {
         String sql = """
             with %s,
@@ -197,17 +204,17 @@ public class InsightService
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= ? and min(d.total_recs) = 0
+              having count(*) >= 1 and min(d.total_recs) = 0
             )
             select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs, a.zero_days
             from agg a
             join vw_etl_table_with_source v on v.id = a.tid
             order by a.zero_days desc, a.max_recs desc, v.id
             """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter, minDays).toArray());
+        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
 
-    private List<Map<String, Object>> queryLowChange(Window window, Filter filter, int minDays, double threshold)
+    private List<Map<String, Object>> queryLowChange(Window window, Filter filter)
     {
         String sql = """
             with %s,
@@ -222,12 +229,10 @@ public class InsightService
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= ?
+              having count(*) >= 1
                  and min(d.total_recs) > 0
                  and round(abs(max(d.total_recs) - min(d.total_recs)) * 100.0
                            / nullif(min(d.total_recs), 0), 2) > 0
-                 and round(abs(max(d.total_recs) - min(d.total_recs)) * 100.0
-                           / nullif(min(d.total_recs), 0), 2) < ?
             )
             select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
                    round(abs(a.max_recs - a.min_recs) * 100.0 / nullif(a.min_recs, 0), 2) as change_rate_pct
@@ -235,12 +240,10 @@ public class InsightService
             join vw_etl_table_with_source v on v.id = a.tid
             order by change_rate_pct asc, a.max_recs desc, v.id
             """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        List<Object> params = windowParams(window, filter, minDays);
-        params.add(threshold);
-        return jdbcTemplate.queryForList(sql, params.toArray());
+        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
 
-    private List<Map<String, Object>> queryHighChange(Window window, Filter filter, int minDays, double threshold)
+    private List<Map<String, Object>> queryHighChange(Window window, Filter filter)
     {
         String sql = """
             with %s,
@@ -255,10 +258,8 @@ public class InsightService
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= ?
+              having count(*) >= 1
                  and min(d.total_recs) > 0
-                 and round(abs(max(d.total_recs) - min(d.total_recs)) * 100.0
-                           / nullif(min(d.total_recs), 0), 2) > ?
             )
             select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
                    round(abs(a.max_recs - a.min_recs) * 100.0 / nullif(a.min_recs, 0), 2) as change_rate_pct
@@ -266,12 +267,10 @@ public class InsightService
             join vw_etl_table_with_source v on v.id = a.tid
             order by change_rate_pct desc, a.max_recs desc, v.id
             """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        List<Object> params = windowParams(window, filter, minDays);
-        params.add(threshold);
-        return jdbcTemplate.queryForList(sql, params.toArray());
+        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
 
-    private List<Map<String, Object>> queryTimeChange(Window window, Filter filter, int minDays, double threshold)
+    private List<Map<String, Object>> queryTimeChange(Window window, Filter filter)
     {
         String sql = """
             with daily as (
@@ -291,10 +290,8 @@ public class InsightService
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= ?
+              having count(*) >= 1
                  and min(d.take_secs) > 0
-                 and round(abs(max(d.take_secs) - min(d.take_secs)) * 100.0
-                           / nullif(min(d.take_secs), 0), 2) > ?
             )
             select %s, a.start_date, a.end_date, a.day_count, a.min_secs, a.max_secs,
                    round(abs(a.max_secs - a.min_secs) * 100.0 / nullif(a.min_secs, 0), 2) as time_change_rate_pct
@@ -302,9 +299,7 @@ public class InsightService
             join vw_etl_table_with_source v on v.id = a.tid
             order by time_change_rate_pct desc, a.max_secs desc, v.id
             """.formatted(filter.where(), COMMON_COLUMNS);
-        List<Object> params = windowParams(window, filter, minDays);
-        params.add(threshold);
-        return jdbcTemplate.queryForList(sql, params.toArray());
+        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
 
     private List<Map<String, Object>> queryReconcileFail(Window window, Filter filter)
@@ -999,14 +994,76 @@ public class InsightService
         return count == null ? 0 : count;
     }
 
-    private static List<Object> windowParams(Window window, Filter filter, int minDays)
+    private static List<Object> windowParams(Window window, Filter filter)
     {
         List<Object> params = new ArrayList<>();
         params.add(window.from());
         params.add(window.to());
         params.addAll(filter.params());
-        params.add(minDays);
         return params;
+    }
+
+    /**
+     * Thresholds live on the collection source. The SQL queries deliberately return every
+     * candidate and this filter applies the source's own low/high/runtime/min-days values,
+     * so a noisy CRM source and a stable dimension source can use different tolerances.
+     */
+    private Map<Integer, Thresholds> loadThresholds()
+    {
+        String sql = """
+            select id,
+                   coalesce((insight_config->>'lowRate')::numeric, 2) as low_rate,
+                   coalesce((insight_config->>'highRate')::numeric, 40) as high_rate,
+                   coalesce((insight_config->>'timeRate')::numeric, 40) as time_rate,
+                   coalesce((insight_config->>'minDays')::int, 2) as min_days
+            from etl_source
+            """;
+        Map<Integer, Thresholds> thresholds = new HashMap<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql)) {
+            thresholds.put(((Number) row.get("id")).intValue(), new Thresholds(
+                toDouble(row.get("low_rate")) == null ? DEFAULT_THRESHOLDS.lowRate() : toDouble(row.get("low_rate")),
+                toDouble(row.get("high_rate")) == null ? DEFAULT_THRESHOLDS.highRate() : toDouble(row.get("high_rate")),
+                toDouble(row.get("time_rate")) == null ? DEFAULT_THRESHOLDS.timeRate() : toDouble(row.get("time_rate")),
+                toInteger(row.get("min_days")) == null ? DEFAULT_THRESHOLDS.minDays() : toInteger(row.get("min_days"))));
+        }
+        return thresholds;
+    }
+
+    private static List<Map<String, Object>> filterByThresholds(
+        List<Map<String, Object>> rows, String type, Map<Integer, Thresholds> configured)
+    {
+        List<Map<String, Object>> filtered = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            Integer sid = toInteger(row.get("sid"));
+            Thresholds threshold = sid == null ? DEFAULT_THRESHOLDS
+                : configured.getOrDefault(sid, DEFAULT_THRESHOLDS);
+            Integer days = toInteger(row.get("day_count"));
+            if (days == null || days < threshold.minDays()) {
+                continue;
+            }
+            Double rate = switch (type) {
+                case TYPE_LOW_CHANGE, TYPE_HIGH_CHANGE -> toDouble(row.get("change_rate_pct"));
+                case TYPE_TIME_CHANGE -> toDouble(row.get("time_change_rate_pct"));
+                default -> null;
+            };
+            if (type.equals(TYPE_LOW_CHANGE)) {
+                if (rate == null || rate <= 0 || rate >= threshold.lowRate()) {
+                    continue;
+                }
+            }
+            else if (type.equals(TYPE_HIGH_CHANGE)) {
+                if (rate == null || rate <= threshold.highRate()) {
+                    continue;
+                }
+            }
+            else if (type.equals(TYPE_TIME_CHANGE)) {
+                if (rate == null || rate <= threshold.timeRate()) {
+                    continue;
+                }
+            }
+            filtered.add(row);
+        }
+        return filtered;
     }
 
     private static Window resolveWindow(InsightQuery query, LocalDate bizDate)
@@ -1153,6 +1210,10 @@ public class InsightService
             .map(String::trim)
             .filter(item -> !item.isEmpty())
             .toList();
+    }
+
+    private record Thresholds(double lowRate, double highRate, double timeRate, int minDays)
+    {
     }
 
     private record Window(LocalDate from, LocalDate to, int days)

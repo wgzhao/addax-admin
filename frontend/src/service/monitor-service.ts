@@ -118,10 +118,6 @@ export interface InsightParams {
   dbTypes?: string;
   keyword?: string;
   types?: string;
-  lowRate?: number;
-  highRate?: number;
-  timeRate?: number;
-  minDays?: number;
   minStaticDays?: number;
   page?: number;
   pageSize?: number;
