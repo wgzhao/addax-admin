@@ -147,81 +147,22 @@
       </div>
 
       <v-expand-transition>
-        <div v-if="advanced" class="insight-advanced">
-          <v-text-field
-            v-model.number="filters.lowRate"
-            type="number"
-            min="0"
-            label="低变化率阈值(%)"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-text-field
-            v-model.number="filters.highRate"
-            type="number"
-            min="0"
-            label="高变化率阈值(%)"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-text-field
-            v-model.number="filters.timeRate"
-            type="number"
-            min="0"
-            label="耗时变动率阈值(%)"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-text-field
-            v-model.number="filters.minDays"
-            type="number"
-            min="1"
-            label="最少有记录天数"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-text-field
-            v-model="filters.from"
-            type="date"
-            label="起始业务日期"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-text-field
-            v-model="filters.to"
-            type="date"
-            label="结束业务日期"
-            density="compact"
-            variant="outlined"
-            hide-details
-          />
-          <v-btn variant="flat" color="primary" @click="emit('apply')">应用</v-btn>
-        </div>
+        <InsightFilterAdvanced
+          v-if="advanced"
+          v-model="filters"
+          @apply="emit('apply')"
+        />
       </v-expand-transition>
 
-      <div v-if="chips.length" class="insight-chips">
-        <v-chip
-          v-for="chip in chips"
-          :key="chip.key"
-          size="small"
-          variant="tonal"
-          closable
-          @click:close="emit('clearChip', chip.key)"
-        >
-          <span class="text-medium-emphasis">{{ chip.label }}：</span>{{ chip.text }}
-        </v-chip>
-      </div>
+      <InsightFilterChips :chips="chips" @clear="emit('clearChip', $event)" />
     </v-card-text>
   </v-card>
 </template>
 
 <script setup lang="ts">
   import { computed } from 'vue';
+  import InsightFilterAdvanced from '@/components/insight/InsightFilterAdvanced.vue';
+  import InsightFilterChips from '@/components/insight/InsightFilterChips.vue';
   import type { InsightFilters } from '@/components/insight/insight-query';
 
   const filters = defineModel<InsightFilters>({ required: true });
@@ -321,28 +262,6 @@
     font-size: 12px;
     color: var(--ds-text-2);
     font-variant-numeric: tabular-nums;
-  }
-
-  .insight-advanced {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin-top: 10px;
-    padding: 10px;
-    border: 1px dashed var(--ds-border-subtle);
-    border-radius: 10px;
-  }
-
-  .insight-advanced :deep(.v-field) {
-    min-width: 150px;
-  }
-
-  .insight-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
   }
 
   @media (max-width: 960px) {

@@ -1,19 +1,11 @@
 <template>
   <div>
-    <div v-if="selected.length" class="insight-bulk-bar">
-      <span class="insight-bulk-bar__count">已选本页 {{ selected.length }} 张表</span>
-      <div class="insight-bulk-bar__actions">
-        <v-btn
-          color="error"
-          variant="flat"
-          prepend-icon="mdi-stop-circle-outline"
-          @click="emit('stop', selectedRows())"
-        >
-          批量停采
-        </v-btn>
-        <v-btn variant="text" @click="selected = []">清空选择</v-btn>
-      </div>
-    </div>
+    <InsightBulkBar
+      v-if="selected.length"
+      :count="selected.length"
+      @stop="emit('stop', selectedRows())"
+      @clear="selected = []"
+    />
 
     <AppDataTable
       v-model="selected"
@@ -35,33 +27,14 @@
       @update:options="emit('options', $event)"
     >
       <template #header>
-        <div class="insight-table-header">
-          <span class="insight-table-header__text">
-            {{ activeTabLabel }} · {{ total }} 张
-            <span class="text-medium-emphasis">（本页仅支持批量操作）</span>
-          </span>
-          <v-btn
-            size="small"
-            variant="outlined"
-            color="secondary"
-            prepend-icon="mdi-download"
-            :disabled="!items.length"
-            @click="emit('exportPage')"
-          >
-            导出本页
-          </v-btn>
-          <v-btn
-            size="small"
-            variant="outlined"
-            color="secondary"
-            prepend-icon="mdi-download-multiple"
-            :loading="exporting"
-            :disabled="!total"
-            @click="emit('exportAll')"
-          >
-            导出全部
-          </v-btn>
-        </div>
+        <InsightTableToolbar
+          :label="activeTabLabel"
+          :total="total"
+          :has-items="items.length > 0"
+          :exporting="exporting"
+          @export-page="emit('exportPage')"
+          @export-all="emit('exportAll')"
+        />
       </template>
 
       <template #item.sourceTable="{ item }">
@@ -182,7 +155,9 @@
   import type { DataTableHeader } from 'vuetify';
   import type { InsightItem } from '@/service/monitor-service';
   import AppDataTable from '@/components/common/AppDataTable.vue';
+  import InsightBulkBar from '@/components/insight/InsightBulkBar.vue';
   import InsightSparkline from '@/components/insight/InsightSparkline.vue';
+  import InsightTableToolbar from '@/components/insight/InsightTableToolbar.vue';
   import {
     INSIGHT_TABS,
     TYPE_META,
@@ -263,44 +238,6 @@
 </script>
 
 <style scoped>
-  .insight-bulk-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 12px;
-    margin-bottom: 8px;
-    border: 1px solid rgba(var(--v-theme-primary), 0.28);
-    border-radius: 10px;
-    background: rgba(var(--v-theme-primary), 0.06);
-  }
-
-  .insight-bulk-bar__count {
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .insight-bulk-bar__actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .insight-table-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 8px;
-  }
-
-  .insight-table-header__text {
-    font-size: 13px;
-    font-weight: 600;
-  }
-
   .insight-page :deep(.v-data-table th),
   :deep(.v-data-table th) {
     white-space: nowrap;
