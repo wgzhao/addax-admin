@@ -247,9 +247,11 @@ export interface HdfsTargetOptions {
   partitionBindings?: HdfsPartitionBinding[];
 }
 
+export type PartitionDateValueType = 'BIZ_DATE' | 'NATURAL_DATE' | 'WORK_DATE' | 'TRADE_DATE';
+
 export interface HdfsPartitionBinding {
   name: string;
-  valueType: 'BIZ_DATE' | 'CONSTANT';
+  valueType: PartitionDateValueType | 'CONSTANT';
   value?: string | null;
   format?: string | null;
 }
@@ -337,6 +339,7 @@ export interface EtlExecution {
   targetCode?: string;
   targetName?: string;
   jobDigest?: string | null;
+  hasJobSnapshot?: boolean;
   errorMessage?: string | null;
   configSnapshot: Record<string, unknown>;
 }

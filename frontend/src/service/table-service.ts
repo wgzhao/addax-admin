@@ -260,16 +260,16 @@ class TableService {
     return Requests.post(`${this.prefix}/batch/status`, data) as unknown as Promise<number>;
   }
 
-  // 获取Addax Job模板
+  // Read-only: the Addax job JSON the latest execution actually used.
   fetchAddaxJob(tableId: number): Promise<string> {
     return Requests.get(`${this.prefix}/${tableId}/addax-job`) as unknown as Promise<string>;
   }
 
-  updateAddaxJob(tableId: number, data: string | object) {
-    const payload = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
-    return Requests.put(`${this.prefix}/${tableId}/addax-job`, payload, {
-      headers: { 'Content-Type': 'text/plain' },
-    }) as unknown as Promise<string>;
+  // Read-only: the Addax job JSON of one execution (requires table operate permission).
+  fetchExecutionJob(tableId: number, executionId: number): Promise<string> {
+    return Requests.get(
+      `${this.prefix}/${tableId}/executions/${executionId}/job`
+    ) as unknown as Promise<string>;
   }
 
   // --- 以下接口在变更表中未定义，暂时保留旧逻辑或标记为待处理 ---

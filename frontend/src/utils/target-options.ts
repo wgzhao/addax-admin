@@ -1,4 +1,25 @@
-import type { EtlTargetOptions } from '@/types/database';
+import type { EtlTargetOptions, PartitionDateValueType } from '@/types/database';
+
+// A partition can carry at most one date dimension; the backend rejects a second one.
+export const PARTITION_DATE_VALUE_TYPES: readonly PartitionDateValueType[] = [
+  'BIZ_DATE',
+  'NATURAL_DATE',
+  'WORK_DATE',
+  'TRADE_DATE',
+];
+
+export const isPartitionDateValueType = (valueType?: string | null): boolean =>
+  !!valueType && (PARTITION_DATE_VALUE_TYPES as readonly string[]).includes(valueType);
+
+export function partitionValueTypeItems(otherDateSelected: boolean) {
+  return [
+    { title: '业务日期（表历法）', value: 'BIZ_DATE', props: { disabled: otherDateSelected } },
+    { title: '自然历日期', value: 'NATURAL_DATE', props: { disabled: otherDateSelected } },
+    { title: '工作历日期', value: 'WORK_DATE', props: { disabled: otherDateSelected } },
+    { title: '交易历日期', value: 'TRADE_DATE', props: { disabled: otherDateSelected } },
+    { title: '固定值', value: 'CONSTANT' },
+  ];
+}
 
 // Fallbacks for a table whose bag does not carry the attribute yet. They are Hive-family product
 // defaults; the effective defaults for a new table come from the selected target endpoint.

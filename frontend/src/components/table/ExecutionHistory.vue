@@ -19,6 +19,7 @@
             <th>状态</th>
             <th>开始时间</th>
             <th>作业摘要</th>
+            <th>任务 JSON</th>
           </tr>
         </thead>
         <tbody>
@@ -40,6 +41,20 @@
             <td class="text-caption font-monospace" :title="item.jobDigest || ''">
               {{ shortDigest(item.jobDigest) }}
             </td>
+            <td class="text-no-wrap">
+              <v-btn
+                v-if="item.hasJobSnapshot"
+                size="x-small"
+                variant="tonal"
+                prepend-icon="mdi-code-json"
+                @click="openJob(item)"
+              >
+                查看
+              </v-btn>
+              <span v-else class="text-caption text-medium-emphasis" title="部署前执行或生成阶段失败">
+                -
+              </span>
+            </td>
           </tr>
         </tbody>
       </v-table>
@@ -55,6 +70,31 @@
         />
       </div>
     </v-card-text>
+
+    <v-dialog v-model="jobDialog" max-width="900">
+      <v-card>
+        <v-card-title class="d-flex align-center">
+          <span>执行 #{{ jobExecutionId }} 的任务 JSON</span>
+          <v-spacer />
+          <v-btn
+            variant="text"
+            prepend-icon="mdi-content-copy"
+            :disabled="!jobText"
+            @click="copyJob"
+          >
+            复制
+          </v-btn>
+          <v-btn variant="text" icon="mdi-close" aria-label="关闭" @click="jobDialog = false" />
+        </v-card-title>
+        <v-card-text>
+          <div v-if="jobLoading" class="d-flex justify-center py-6">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <v-alert v-else-if="jobError" type="error" variant="tonal">{{ jobError }}</v-alert>
+          <pre v-else class="job-json">{{ jobText }}</pre>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
   </v-card>
 </template>
 
@@ -63,7 +103,9 @@
   import { useRoute } from 'vue-router';
   import tableService from '@/service/table-service';
   import type { EtlExecution } from '@/types/database';
+  import { useNotifier } from '@/stores/notifier';
 
+  const { notify } = useNotifier();
   const route = useRoute();
   const tid = computed(() => Number((route.params as Record<string, string>).tid));
   const items = ref<EtlExecution[]>([]);
@@ -80,6 +122,36 @@
     ({ running: '执行中', succeeded: '成功', failed: '失败' })[status] || status;
   const statusColor = (status: string) =>
     status === 'succeeded' ? 'success' : status === 'failed' ? 'error' : 'info';
+
+  const jobDialog = ref(false);
+  const jobLoading = ref(false);
+  const jobError = ref('');
+  const jobText = ref('');
+  const jobExecutionId = ref<number | null>(null);
+
+  async function openJob(item: EtlExecution) {
+    jobExecutionId.value = item.id;
+    jobDialog.value = true;
+    jobLoading.value = true;
+    jobError.value = '';
+    jobText.value = '';
+    try {
+      jobText.value = await tableService.fetchExecutionJob(tid.value, item.id);
+    } catch (e) {
+      jobError.value = `加载任务 JSON 失败：${(e as Error)?.message || String(e)}`;
+    } finally {
+      jobLoading.value = false;
+    }
+  }
+
+  async function copyJob() {
+    try {
+      await navigator.clipboard.writeText(jobText.value);
+      notify('任务 JSON 已复制', 'success', 2000, undefined, 'mdi-check');
+    } catch {
+      notify('复制失败，请手动复制', 'error', 3000, undefined, 'mdi-alert');
+    }
+  }
 
   async function load() {
     if (!tid.value) return;
@@ -110,5 +182,16 @@
 
   .font-monospace {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .job-json {
+    margin: 0;
+    max-height: 60vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
   }
 </style>

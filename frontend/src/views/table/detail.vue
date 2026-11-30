@@ -66,7 +66,7 @@
             <LogFiles />
           </v-tabs-window-item>
           <v-tabs-window-item v-if="canOperateTable" value="job">
-            <AddaxJob :retired-at="retiredAt" :can-write="canOperateTable" />
+            <AddaxJob :retired-at="retiredAt" />
           </v-tabs-window-item>
           <v-tabs-window-item value="fields">
             <FieldsCompare />
