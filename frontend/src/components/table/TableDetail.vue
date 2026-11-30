@@ -107,6 +107,8 @@
   // The loaded value is a Vue proxy; a JSON round-trip provides a detached editable snapshot.
   const cloneTable = (value: VEtlWithSource) => JSON.parse(JSON.stringify(value)) as VEtlWithSource;
 
+  const normalizeFilter = (value?: string | null) => (value ?? '').trim();
+
   const currentSignature = () =>
     JSON.stringify({
       table: table.value,
@@ -244,6 +246,8 @@
     table.value.readerPluginConfig = readerPluginConfig;
     table.value.writerPluginConfig = writerPluginConfig;
 
+    const previousFilter = normalizeFilter(originalTable.value?.filter);
+
     const etlTableData: Partial<EtlTable> = {
       id: table.value.id,
       sourceDb: table.value.sourceDb,
@@ -283,10 +287,16 @@
     saving.value = true;
     try {
       const updatedRecord = await tableService.save(etlTableData as EtlTable);
-      if ((updatedRecord.schemaManagementMode || 'MANAGED') === 'EXTERNAL') {
+      const externalSchema = (updatedRecord.schemaManagementMode || 'MANAGED') === 'EXTERNAL';
+      if (externalSchema) {
         await tableService.updateSingleTable(updatedRecord.id);
       }
       notify('保存成功', 'success');
+      // The job JSON intentionally keeps the last generated content, so a filter change alone must
+      // not look effective until the table is refreshed.
+      if (!externalSchema && normalizeFilter(updatedRecord.filter) !== previousFilter) {
+        notify('过滤规则已保存，任务内容未更新；请在采集表列表点击「更新表结构」后生效', 'warning');
+      }
       syncTableData({ ...table.value, ...updatedRecord } as VEtlWithSource);
       originalTable.value = cloneTable(table.value);
       editing.value = false;

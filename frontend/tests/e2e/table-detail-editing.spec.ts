@@ -21,6 +21,7 @@ const token = [
 
 const table: MockTable = {
   id: 101,
+  sid: 1,
   name: '客户关系中心',
   sourceDb: 'crm_prod',
   sourceTable: 'customer_profile_with_a_long_descriptive_table_name',
@@ -107,6 +108,9 @@ async function mockApi(
     failDetail?: boolean;
     onSave?: (payload: Record<string, unknown>) => void;
     onJobSave?: (payload: string) => void;
+    onRefresh?: () => void;
+    onJobFetch?: () => void;
+    me?: Record<string, unknown>;
   } = {}
 ) {
   const detail = options.detail ?? table;
@@ -146,7 +150,18 @@ async function mockApi(
       return;
     }
 
+    if (pathname === '/api/v1/tables/101/actions/refresh' && method === 'POST') {
+      options.onRefresh?.();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, message: 'refreshed' }),
+      });
+      return;
+    }
+
     if (pathname === '/api/v1/tables/101/addax-job' && method === 'GET') {
+      options.onJobFetch?.();
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -170,7 +185,7 @@ async function mockApi(
     if (pathname === '/api/v1/targets') {
       body = targets;
     } else if (pathname === '/api/v1/users/me') {
-      body = { username: 'admin', enabled: true, authorities: ['ROLE_ADMIN'] };
+      body = options.me ?? { username: 'admin', enabled: true, authorities: ['ROLE_ADMIN'] };
     }
     await route.fulfill({
       status: 200,
@@ -247,6 +262,96 @@ test('basic detail starts read-only and validates before an explicit save', asyn
       2
     )
   );
+});
+
+test('MANAGED filter-only save warns that the job content is stale', async ({ page }) => {
+  await mockSession(page);
+  const saves: Record<string, unknown>[] = [];
+  const refreshes: string[] = [];
+  await mockApi(page, {
+    onSave: payload => saves.push(payload),
+    onRefresh: () => refreshes.push('refresh'),
+  });
+  await page.goto('/table/detail/101?tab=info');
+  await expect(page.getByRole('heading', { name: '执行配置' })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: '编辑配置' }).click();
+
+  const nextFilter = "dt='${biz_date_dash}' and status = 'paid'";
+  const filterBlock = page
+    .locator('.field-block')
+    .filter({ has: page.locator('.field-label', { hasText: '过滤规则' }) });
+  await filterBlock.locator('input').fill(nextFilter);
+  await page.getByRole('button', { name: '保存更改' }).click();
+
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0].filter).toBe(nextFilter);
+  await expect(page.locator('.notice-text').filter({ hasText: '任务内容未更新' })).toBeVisible();
+  // A MANAGED save must not touch the template on its own; the operator triggers the refresh.
+  expect(refreshes).toHaveLength(0);
+
+  fs.mkdirSync(artifactDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(artifactDir, 'filter-stale-warning.json'),
+    JSON.stringify(
+      {
+        checkedAt: new Date().toISOString(),
+        savedFilter: saves[0].filter,
+        refreshRequests: refreshes.length,
+        warningVisible: true,
+      },
+      null,
+      2
+    )
+  );
+});
+
+test('EXTERNAL filter save refreshes the template without the stale warning', async ({ page }) => {
+  await mockSession(page);
+  const saves: Record<string, unknown>[] = [];
+  const refreshes: string[] = [];
+  await mockApi(page, {
+    detail: { ...table, schemaManagementMode: 'EXTERNAL' },
+    onSave: payload => saves.push(payload),
+    onRefresh: () => refreshes.push('refresh'),
+  });
+  await page.goto('/table/detail/101?tab=info');
+  await expect(page.getByRole('heading', { name: '执行配置' })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: '编辑配置' }).click();
+
+  const filterBlock = page
+    .locator('.field-block')
+    .filter({ has: page.locator('.field-label', { hasText: '过滤规则' }) });
+  await filterBlock.locator('input').fill("dt='${biz_date_dash}' and amount >= 100");
+  await page.getByRole('button', { name: '保存更改' }).click();
+
+  await expect.poll(() => saves.length).toBe(1);
+  await expect.poll(() => refreshes.length).toBe(1);
+  await expect(page.locator('.notice-text').filter({ hasText: '任务内容未更新' })).toHaveCount(0);
+});
+
+test('viewer deep link to an operator tab falls back to info', async ({ page }) => {
+  await mockSession(page);
+  const jobFetches: string[] = [];
+  await mockApi(page, {
+    me: {
+      username: 'viewer',
+      enabled: true,
+      authorities: ['ROLE_USER'],
+      grants: [{ sourceId: 1, accessLevel: 'VIEW' }],
+    },
+    onJobFetch: () => jobFetches.push('job'),
+  });
+  await page.goto('/table/detail/101?tab=job');
+
+  await expect(page.getByRole('heading', { name: '执行配置' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('tab', { name: '采集任务配置' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '基本详情' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('info');
+  // The forbidden tab must not even mount its component and fetch the job content.
+  expect(jobFetches).toHaveLength(0);
 });
 
 test('retired table is read-only end to end', async ({ page }) => {
