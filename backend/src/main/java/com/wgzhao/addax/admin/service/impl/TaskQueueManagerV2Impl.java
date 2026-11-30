@@ -1024,7 +1024,8 @@ public class TaskQueueManagerV2Impl
         // Reuse the cached template only when it was rendered for exactly this date. A fillback always
         // renders; a cache left over from a missed day-cut is regenerated (and the replacement is
         // persisted) so a run never executes another period's partition path and frozen dates.
-        boolean cacheValid = !forceRegenerate && cachedTemplateMatches(taskId, executionBizDate);
+        boolean cacheValid = !forceRegenerate
+            && jobContentService.isCacheValid(taskId, executionBizDate, task.getSourceCalendar());
         String job;
         if (cacheValid) {
             job = jobContentService.getJobContent(taskId);
@@ -1440,16 +1441,6 @@ public class TaskQueueManagerV2Impl
     private LocalDate businessDateOf(EtlTable table)
     {
         return calendarService.businessDate(table.getSourceCalendar());
-    }
-
-    /**
-     * A cached template is only reusable for the date it was rendered for. Legacy rows have no
-     * recorded date and therefore always take the regeneration path once, which is also what makes
-     * the upgrade safe: the first run after deploy cannot execute a template frozen for another period.
-     */
-    private boolean cachedTemplateMatches(long taskId, LocalDate date)
-    {
-        return date.equals(jobContentService.getGeneratedForDate(taskId));
     }
 
     @Override

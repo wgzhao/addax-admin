@@ -414,10 +414,18 @@ public class RdbmsTargetAdapter
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
     {
-        return fillRdbmsWriterJob(table, context);
+        return buildWriterJobForDate(table, context, LocalDateTime.now());
     }
 
-    private String fillRdbmsWriterJob(VwEtlTableWithSource table, RunDateContext context)
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
+        return fillRdbmsWriterJob(table, context, clock);
+    }
+
+    private String fillRdbmsWriterJob(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
     {
         String template = resolveWriterTemplate(table);
         Map<String, String> values = new HashMap<>();
@@ -447,7 +455,7 @@ public class RdbmsTargetAdapter
         values.put("targetTable", table.getTargetTable());
         values.put("writeMode", resolveWriteMode(table.getWriteMode(), dbType, table.getId()));
         values.put("column", getRdbmsWriteColumns(table, dbType));
-        values.putAll(configService.getDateValues(context, LocalDateTime.now()));
+        values.putAll(configService.getDateValues(context, clock));
         fillConnectionPlaceholders(values, table);
 
         return new StringSubstitutor(values).replace(template);

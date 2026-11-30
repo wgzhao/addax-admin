@@ -7,6 +7,7 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.service.RunDateContext;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * 目标端能力适配器。
@@ -121,5 +122,16 @@ public interface TargetAdapter
     default String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
     {
         return buildWriterJobForDate(table, context.effective());
+    }
+
+    /**
+     * Same as {@link #buildWriterJobForDate(VwEtlTableWithSource, RunDateContext)} with the
+     * generation clock pinned by the caller. A refresh round passes one clock for every table, so
+     * {@code curr_*} values in the reader and writer cannot disagree within the round.
+     */
+    default String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
+        return buildWriterJobForDate(table, context);
     }
 }

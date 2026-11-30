@@ -563,6 +563,13 @@ public class DorisTargetAdapter
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
     {
+        return buildWriterJobForDate(table, context, LocalDateTime.now());
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
         EtlTarget target = table == null || table.getTargetId() == null
             ? null
             : etlTargetRepo.findById(table.getTargetId()).orElse(null);
@@ -603,7 +610,7 @@ public class DorisTargetAdapter
         values.put("flushQueueLength", Integer.toString(settings.flushQueueLength()));
         values.put("loadProps", settings.loadProps().toString());
         values.put("column", writerColumns(table));
-        values.putAll(configService.getDateValues(context, LocalDateTime.now()));
+        values.putAll(configService.getDateValues(context, clock));
 
         return new StringSubstitutor(values).replace(template);
     }

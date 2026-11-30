@@ -287,7 +287,8 @@ public class TableController
     }
 
     /**
-     * 某次执行实际使用的 Addax JSON。执行列表只暴露 hasJobSnapshot，原文仍要求操作权限。
+     * Returns the Addax JSON of one execution. The execution list exposes only hasJobSnapshot; the
+     * JSON itself requires table operate permission.
      */
     @GetMapping("/{tableId}/executions/{executionId}/job")
     public ResponseEntity<String> getExecutionJob(@PathVariable long tableId,
@@ -650,10 +651,9 @@ public class TableController
     }
 
     /**
-     * 获取最近一次执行实际使用的 Addax Job；从未执行过时退回当前缓存的模板。
-     *
-     * @param tableId 采集表ID（路径参数）
-     * @return Addax Job 内容
+     * Returns the job JSON the latest execution actually used. The cached template is a fallback
+     * only for a table that has never executed; once a table has run, a missing snapshot is
+     * reported instead of showing a template that may belong to another period.
      */
     @GetMapping("/{tableId}/addax-job")
     public ResponseEntity<String> getAddaxJob(@PathVariable long tableId)
@@ -661,14 +661,17 @@ public class TableController
         authzService.requireTableOperate(tableId);
         // The job carries connection credentials, so this endpoint stays operate-gated even though
         // the execution list it complements is readable by every role.
-        String job = executionService.latestJobSnapshot(tableId)
-            .orElseGet(() -> jobContentService.getJobContent(tableId));
+        String job = executionService.latestJobSnapshot(tableId).orElse(null);
+        if (job == null || job.isEmpty()) {
+            if (executionService.hasExecutions(tableId)) {
+                return ResponseEntity.status(404).body("The latest execution has no job snapshot");
+            }
+            job = jobContentService.getJobContent(tableId);
+        }
         if (job == null || job.isEmpty()) {
             return ResponseEntity.badRequest().body("No job content found for the given table ID");
         }
-        else {
-            return ResponseEntity.ok(job);
-        }
+        return ResponseEntity.ok(job);
     }
 
     private String getCurrentUsername()

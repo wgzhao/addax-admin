@@ -324,6 +324,13 @@ public class HdfsTargetAdapter
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
     {
+        return buildWriterJobForDate(table, context, LocalDateTime.now());
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
         HdfsTargetSettings settings = settingsFor(table);
         String template = resolveWriterTemplate(table);
         if (template == null || template.isBlank())
@@ -350,7 +357,7 @@ public class HdfsTargetAdapter
         values.put("hadoopConfig", settings.hadoopConfig().toString());
         fillConnectionPlaceholders(values, table);
         values.put("column", resolveColumnPlaceholder(template, table));
-        values.putAll(configService.getDateValues(context, LocalDateTime.now()));
+        values.putAll(configService.getDateValues(context, clock));
 
         Path hdfsPath = Paths.get(settings.hdfsPrefix(), table.getTargetDb(), table.getTargetTable());
         for (PartitionValue partition : resolvePartitionValues(table, context))

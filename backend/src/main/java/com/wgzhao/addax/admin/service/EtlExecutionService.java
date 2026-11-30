@@ -143,6 +143,16 @@ public class EtlExecutionService
     }
 
     /**
+     * Whether this table has ever executed. The current template is a valid fallback only before
+     * the first run; after that, a missing snapshot must be reported rather than replaced by a
+     * template that may describe another period.
+     */
+    public boolean hasExecutions(long tid)
+    {
+        return executionRepo.existsByTid(tid);
+    }
+
+    /**
      * Resolve the execution a job report names, but only when it belongs to the reported table.
      * Callers still have to verify the report token; the join alone does not prove authorship.
      */
