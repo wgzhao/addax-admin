@@ -3,6 +3,8 @@ package com.wgzhao.addax.admin.service;
 import com.wgzhao.addax.admin.dto.DayCutOutcome;
 import com.wgzhao.addax.admin.dto.TableRefreshStats;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
+import com.wgzhao.addax.admin.dto.FillbackCollectedDto;
+import com.wgzhao.addax.admin.dto.FillbackHistoryDto;
 import com.wgzhao.addax.admin.dto.FillbackProgressDto;
 import com.wgzhao.addax.admin.dto.FillbackResultDto;
 import com.wgzhao.addax.admin.dto.TargetContractReport;
@@ -27,15 +29,21 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -58,6 +66,10 @@ public class TaskService
 {
     private static final Pattern INSTANCE_WITH_PID_PATTERN = Pattern.compile("^(.*)-\\d+@.*$");
     private static final int FILLBACK_MAX_TASKS = 20;
+    /** Fallback reader for fillback journal rows written before the structured context existed. */
+    private static final Pattern FILLBACK_JOUR_CMD = Pattern.compile(
+        "^fillback batch=([0-9a-fA-F-]{36}) (\\d{4}-\\d{2}-\\d{2}) ~ (\\d{4}-\\d{2}-\\d{2})"
+            + " dates=(\\d+) by (.*), enqueued=(\\d+)$");
 
     private final TaskQueueManager queueManager;
     private final TargetContractService targetContractService;
@@ -503,11 +515,13 @@ public class TaskService
                 }
             }
 
-            // Record audit journey
-            EtlJour jour = jourService.addJour(tid, JourKind.FILLBACK,
+            // Record audit journey. The structured context keeps the batch id and dates readable
+            // after the queue rows (and with them the batch progress) are cleaned up.
+            EtlJour jour = jourService.addFillbackJour(tid,
                 String.format("fillback batch=%s %s ~ %s dates=%d by %s, enqueued=%d",
                     batchId, rangeStart.format(dateFmt), rangeEnd.format(dateFmt),
-                    targetDates.size(), username, enqueuedForTable));
+                    targetDates.size(), username, enqueuedForTable),
+                batchId, username, targetDates, enqueuedForTable);
             jourService.successJour(jour);
 
             details.add(new FillbackResultDto.Detail(tid, tableLabel, enqueuedDates, enqueuedForTable, false, null));
@@ -516,6 +530,171 @@ public class TaskService
         log.info("Fillback completed: batch={}, totalEnqueued={}, skipped={}, tables={}, dates={}",
             batchId, totalEnqueued, skipped, tids.size(), targetDates.size());
         return new FillbackResultDto(batchId, submittedAt, totalEnqueued, skipped, details);
+    }
+
+    /**
+     * Report which of {@code dates} already have a successful run recorded for the table.
+     *
+     * <p>Fillback deduplicates only against pending/running rows, so submitting a date that already
+     * finished enqueues another run. That is intentional (re-collecting is the repair path), but the
+     * caller must see it coming: an {@code overwrite} target rewrites the partition/snapshot, an
+     * {@code append} target duplicates rows. The UI uses this answer to mark the dates and to ask
+     * for an explicit confirmation before re-running them.
+     *
+     * @param tid   table ID
+     * @param dates comma-separated {@code yyyy-MM-dd} dates
+     * @return the subset of dates with a successful execution, newest success time per date
+     */
+    public FillbackCollectedDto findCollectedDates(long tid, String dates)
+    {
+        List<LocalDate> parsed = new ArrayList<>();
+        if (dates != null && !dates.isBlank()) {
+            for (String raw : dates.split(",")) {
+                String value = raw.trim();
+                if (value.isEmpty()) {
+                    continue;
+                }
+                try {
+                    parsed.add(LocalDate.parse(value));
+                }
+                catch (DateTimeParseException e) {
+                    throw new ApiException(400, "补数日期格式不正确: " + value);
+                }
+            }
+        }
+        if (parsed.isEmpty()) {
+            return new FillbackCollectedDto(tid, List.of());
+        }
+        if (parsed.size() > FILLBACK_MAX_TASKS) {
+            throw new ApiException(400, "一次最多查询 " + FILLBACK_MAX_TASKS + " 个日期");
+        }
+
+        String placeholders = String.join(",", Collections.nCopies(parsed.size(), "?"));
+        String sql = """
+            select biz_date, max(finished_at) as last_success_at
+              from etl_execution
+             where tid = ? and status = ? and biz_date in (%s)
+             group by biz_date
+             order by biz_date
+            """.formatted(placeholders);
+        List<Object> args = new ArrayList<>();
+        args.add(tid);
+        args.add(EtlExecutionService.SUCCEEDED);
+        args.addAll(parsed);
+        List<FillbackCollectedDto.CollectedDate> collected = jdbcTemplate.query(sql,
+            (rs, rowNum) -> new FillbackCollectedDto.CollectedDate(
+                rs.getObject("biz_date", LocalDate.class),
+                rs.getObject("last_success_at", LocalDateTime.class)),
+            args.toArray());
+        return new FillbackCollectedDto(tid, collected);
+    }
+
+    /**
+     * Recent fillback submissions of a table, newest first.
+     *
+     * <p>Read from {@code etl_jour} on purpose: the batch progress lives in {@code etl_job_queue},
+     * whose terminal rows are deleted by the daily clean-up, so the progress endpoint can only show
+     * the latest surviving batch. Without this list a second submission silently replaced the first
+     * one in the UI, and a user re-entering the tab could not tell what had already been backfilled.
+     *
+     * @param tid   table ID
+     * @param limit maximum number of submissions to return (clamped to 1..50)
+     * @return submissions in reverse chronological order
+     */
+    public FillbackHistoryDto findFillbackHistory(long tid, int limit)
+    {
+        int size = Math.max(1, Math.min(limit, 50));
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+            select start_at, cmd, context_snapshot::text as context
+              from etl_jour
+             where tid = ? and kind = ?
+             order by start_at desc, id desc
+             limit ?
+            """, tid, JourKind.FILLBACK, size);
+        Set<String> liveBatches = new HashSet<>(jdbcTemplate.queryForList("""
+            select distinct payload->>'batch_id'
+              from etl_job_queue
+             where tid = ? and payload->>'action' = 'fillback'
+               and payload->>'batch_id' is not null
+            """, String.class, tid));
+
+        List<FillbackHistoryDto.Entry> entries = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            FillbackHistoryDto.Entry entry = toFillbackHistoryEntry(row, liveBatches);
+            if (entry != null) {
+                entries.add(entry);
+            }
+        }
+        return new FillbackHistoryDto(tid, entries);
+    }
+
+    private FillbackHistoryDto.Entry toFillbackHistoryEntry(Map<String, Object> row,
+        Set<String> liveBatches)
+    {
+        if (!(row.get("start_at") instanceof Timestamp startAt)) {
+            return null;
+        }
+        String batchId = null;
+        String submitter = null;
+        LocalDate startDate = null;
+        LocalDate endDate = null;
+        int dateCount = 0;
+        int enqueued = 0;
+
+        // New rows carry the fields in context_snapshot; older ones only have the cmd line.
+        if (row.get("context") instanceof String context && !context.isBlank()) {
+            try {
+                JsonNode node = objectMapper.readTree(context);
+                batchId = textOrNull(node, "fillback_batch_id");
+                if (batchId != null) {
+                    submitter = textOrNull(node, "fillback_submitter");
+                    startDate = dateOrNull(node, "fillback_start_date");
+                    endDate = dateOrNull(node, "fillback_end_date");
+                    dateCount = node.path("fillback_dates").isArray()
+                        ? node.path("fillback_dates").size() : 0;
+                    enqueued = node.path("fillback_enqueued").asInt(0);
+                }
+            }
+            catch (Exception e) {
+                // A malformed snapshot must not hide a submission that the cmd line can still describe.
+                log.debug("Cannot parse fillback journal context: {}", e.getMessage());
+            }
+        }
+        if (batchId == null) {
+            Matcher matcher = FILLBACK_JOUR_CMD.matcher(String.valueOf(row.get("cmd")));
+            if (!matcher.matches()) {
+                return null;
+            }
+            batchId = matcher.group(1);
+            startDate = LocalDate.parse(matcher.group(2));
+            endDate = LocalDate.parse(matcher.group(3));
+            dateCount = Integer.parseInt(matcher.group(4));
+            submitter = matcher.group(5);
+            enqueued = Integer.parseInt(matcher.group(6));
+        }
+
+        return new FillbackHistoryDto.Entry(batchId, startAt.toLocalDateTime(), submitter,
+            startDate, endDate, dateCount, enqueued, liveBatches.contains(batchId));
+    }
+
+    private static String textOrNull(JsonNode node, String field)
+    {
+        JsonNode value = node.path(field);
+        return value.isTextual() && !value.asText().isBlank() ? value.asText() : null;
+    }
+
+    private static LocalDate dateOrNull(JsonNode node, String field)
+    {
+        String value = textOrNull(node, field);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        }
+        catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /**

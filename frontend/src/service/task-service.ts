@@ -73,6 +73,32 @@ export interface FillbackProgressItem {
   finishedAt: string | null;
 }
 
+export interface FillbackCollectedDate {
+  date: string;
+  lastSuccessAt: string | null;
+}
+
+export interface FillbackCollected {
+  tid: number;
+  dates: FillbackCollectedDate[];
+}
+
+export interface FillbackHistoryEntry {
+  batchId: string;
+  submittedAt: string;
+  submitter: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  dateCount: number;
+  enqueued: number;
+  detailAvailable: boolean;
+}
+
+export interface FillbackHistory {
+  tid: number;
+  entries: FillbackHistoryEntry[];
+}
+
 export interface FillbackProgress {
   found: boolean;
   batchId: string | null;
@@ -159,6 +185,23 @@ class TaskService {
     return Requests.post(`${this.prefix}/fillback`, request) as unknown as Promise<
       ApiResponseWrapper<FillbackResult>
     >;
+  }
+
+  // 补数日期查重：已选日期中哪些已经有成功执行记录（仅用于提示，不阻止提交）
+  getFillbackCollected(
+    tid: number,
+    dates: string[]
+  ): Promise<ApiResponseWrapper<FillbackCollected>> {
+    return Requests.get(`${this.prefix}/${tid}/fillback/collected`, {
+      dates: dates.join(','),
+    }) as unknown as Promise<ApiResponseWrapper<FillbackCollected>>;
+  }
+
+  // 补数记录：最近的补数提交（来自采集流水，队列明细被清理后仍可见）
+  getFillbackHistory(tid: number, limit = 10): Promise<ApiResponseWrapper<FillbackHistory>> {
+    return Requests.get(`${this.prefix}/${tid}/fillback/history`, {
+      limit,
+    }) as unknown as Promise<ApiResponseWrapper<FillbackHistory>>;
   }
 
   // 补数进度：不传 batchId 时返回该表最近一次补数

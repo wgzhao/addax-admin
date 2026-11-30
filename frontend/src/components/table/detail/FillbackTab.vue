@@ -66,6 +66,21 @@
               点选一天作为起点，再点一天作为终点；只点一天可直接添加为单日。可以分多次添加不连续的区间。
               <template v-if="maxDate"> 可选日期不晚于业务日期 {{ maxDate }}。 </template>
             </p>
+            <!-- Surface recent submissions next to the calendar: the list card sits below the fold,
+                 and without this the user only learns about a repeat after selecting the date. -->
+            <div v-if="historyEntries.length" class="picker-history">
+              <span class="picker-history__label">最近补采</span>
+              <v-chip
+                v-for="entry in historyEntries.slice(0, 3)"
+                :key="entry.batchId"
+                size="x-small"
+                variant="tonal"
+                color="secondary"
+              >
+                {{ historyShortLabel(entry) }}
+              </v-chip>
+              <span class="picker-history__more">详见下方补数记录</span>
+            </div>
             <div class="picker-actions">
               <v-btn
                 color="primary"
@@ -117,6 +132,18 @@
           {{ MAX_TASKS }}）
         </div>
 
+        <v-alert
+          v-if="repeatDates.length"
+          type="warning"
+          variant="tonal"
+          density="comfortable"
+          class="mt-3"
+        >
+          下列已选日期已有成功采集记录：{{
+            repeatDates.join('、')
+          }}。再次补采会重新执行这些日期，提交前会要求确认。
+        </v-alert>
+
         <v-alert v-if="submitError" type="error" variant="tonal" class="mt-3">
           {{ submitError }}
         </v-alert>
@@ -148,6 +175,15 @@
           <span v-if="progress.submitter">提交人：{{ progress.submitter }}</span>
           <span v-if="progress.submittedAt">提交时间：{{ formatTime(progress.submittedAt) }}</span>
           <v-spacer />
+          <v-btn
+            v-if="canWrite && retryDates.length"
+            size="small"
+            variant="text"
+            prepend-icon="mdi-restore"
+            @click="loadRetryDates"
+          >
+            重试失败日期（{{ retryDates.length }}）
+          </v-btn>
           <v-btn
             size="small"
             variant="text"
@@ -245,6 +281,94 @@
         正在加载补数信息…
       </v-card-text>
     </v-card>
+
+    <v-card v-if="historyEntries.length || historyError" flat class="ds-card history-card mt-4">
+      <v-card-title class="fillback-card-title">
+        <span>补数记录</span>
+        <v-chip v-if="historyEntries.length" size="small" variant="tonal" color="secondary">
+          最近 {{ historyEntries.length }} 次
+        </v-chip>
+      </v-card-title>
+      <v-card-text>
+        <v-alert v-if="historyError" type="error" variant="tonal">{{ historyError }}</v-alert>
+        <v-table v-else density="compact" class="item-table history-table">
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>提交时间</th>
+              <th>提交人</th>
+              <th>入队</th>
+              <th>批次</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="entry in historyEntries"
+              :key="entry.batchId + entry.submittedAt"
+              :class="{ 'history-row--current': isCurrentBatchEntry(entry) }"
+            >
+              <td class="text-no-wrap">{{ historyRangeLabel(entry) }}</td>
+              <td class="text-no-wrap">{{ formatTime(entry.submittedAt) }}</td>
+              <td>{{ entry.submitter || '-' }}</td>
+              <td class="text-no-wrap">
+                {{
+                  entry.dateCount > entry.enqueued
+                    ? `${entry.enqueued} / ${entry.dateCount}`
+                    : entry.enqueued
+                }}
+              </td>
+              <td class="text-no-wrap progress-batch">{{ entry.batchId.slice(0, 8) }}</td>
+              <td class="text-right">
+                <v-chip
+                  v-if="isCurrentBatchEntry(entry)"
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                >
+                  当前
+                </v-chip>
+                <v-btn
+                  v-else-if="entry.detailAvailable"
+                  size="small"
+                  variant="text"
+                  @click="loadProgress(entry.batchId)"
+                >
+                  查看
+                </v-btn>
+                <v-chip v-else size="small" color="grey" variant="tonal">明细已清理</v-chip>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+        <p class="history-hint">
+          列表来自采集流水，队列明细被每日清理后仍然保留；更早批次的逐日结果请查看「执行快照」tab。
+        </p>
+      </v-card-text>
+    </v-card>
+
+    <ConfirmDialog
+      v-model="repeatConfirmOpen"
+      title="确认重复补采"
+      tone="primary"
+      confirm-text="继续补采"
+      :loading="submitting"
+      @confirm="doSubmit"
+    >
+      <p class="mb-2">下列日期已有成功采集记录：</p>
+      <ul class="repeat-date-list">
+        <li v-for="date in repeatDates" :key="date">
+          {{ date }}
+          <template v-if="collectedDates[date]">
+            （{{ formatTime(collectedDates[date]) }} 成功）
+          </template>
+        </li>
+      </ul>
+      <p class="mt-2">
+        再次补采会重新执行这些日期。目标端写入模式为 <code>overwrite</code> 时会覆盖对应分区/快照，
+        <code>append</code> 时会产生重复数据。
+      </p>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -253,8 +377,13 @@
   import { useRoute } from 'vue-router';
   import dayjs from 'dayjs';
   import { notify } from '@/stores/notifier';
+  import ConfirmDialog from '@/components/ConfirmDialog.vue';
   import taskService from '@/service/task-service';
-  import type { FillbackProgress, FillbackResult } from '@/service/task-service';
+  import type {
+    FillbackHistoryEntry,
+    FillbackProgress,
+    FillbackResult,
+  } from '@/service/task-service';
 
   const MAX_TASKS = 20;
   const POLL_INTERVAL = 3000;
@@ -277,9 +406,17 @@
   const loading = ref(false);
   const capabilityLoaded = ref(false);
   const currentBatchId = ref<string | null>(null);
+  // Selected dates that already have a successful run, keyed by date with the last success time.
+  // Advisory only: it drives the warning and the confirmation, never the enqueue decision.
+  const collectedDates = ref<Record<string, string | null>>({});
+  const repeatConfirmOpen = ref(false);
+  // Durable list of past submissions: the progress card only knows the latest surviving batch.
+  const historyEntries = ref<FillbackHistoryEntry[]>([]);
+  const historyError = ref('');
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollToken = 0;
+  let collectedToken = 0;
 
   const supported = computed(() => progress.value?.supported !== false);
   const maxDate = computed(() => progress.value?.maxDate || null);
@@ -306,6 +443,15 @@
   }
 
   const groupedRanges = computed(() => groupDates(selectedDates.value));
+  const repeatDates = computed(() =>
+    selectedDates.value.filter(date => date in collectedDates.value)
+  );
+  const retryDates = computed(
+    () =>
+      progress.value?.items
+        .filter(item => item.status === 'failed' || item.status === 'cancelled')
+        .map(item => item.date) ?? []
+  );
   const skippedDates = computed(() => {
     if (!submitResult.value) return [];
     const enqueued = new Set(submitResult.value.details.flatMap(d => d.dates));
@@ -428,11 +574,20 @@
     selectedDates.value = [...merged].sort();
     pendingRange.value = [];
     submitResult.value = null;
+    void refreshCollected();
   }
 
   function clearSelection() {
     selectedDates.value = [];
     submitResult.value = null;
+    void refreshCollected();
+  }
+
+  function loadRetryDates() {
+    if (!retryDates.value.length) return;
+    selectedDates.value = [...retryDates.value].sort();
+    submitResult.value = null;
+    void refreshCollected();
   }
 
   function groupDates(dates: string[]): DateRange[] {
@@ -464,6 +619,29 @@
       return current.isBefore(start) || current.isAfter(end);
     });
     submitResult.value = null;
+    void refreshCollected();
+  }
+
+  /**
+   * Ask the backend which of the current selection already ran successfully. The answer is only a
+   * warning: a failed probe must never block picking or submitting dates.
+   */
+  async function refreshCollected() {
+    const token = ++collectedToken;
+    const dates = [...selectedDates.value];
+    if (dates.length === 0) {
+      collectedDates.value = {};
+      return;
+    }
+    try {
+      const res = await taskService.getFillbackCollected(tid.value, dates);
+      if (token !== collectedToken) return;
+      const next: Record<string, string | null> = {};
+      for (const item of res.data.dates) next[item.date] = item.lastSuccessAt;
+      collectedDates.value = next;
+    } catch {
+      if (token === collectedToken) collectedDates.value = {};
+    }
   }
 
   function formatTime(value: string | null | undefined) {
@@ -520,11 +698,10 @@
       progress.value = res.data;
       capabilityLoaded.value = true;
       if (res.data.batchId) currentBatchId.value = res.data.batchId;
-      // Restore the batch's dates only when the form is empty: a running batch must not overwrite
-      // dates the user is already picking for the next submission.
-      if (res.data.found && res.data.items.length && selectedDates.value.length === 0) {
-        selectedDates.value = res.data.items.map(item => item.date).sort();
-      }
+      // Never copy the last batch's dates into the selection: the selection is the submit payload,
+      // so restoring it made finished dates look picked and re-ran them on the next click. The batch
+      // stays visible in the progress card, and re-running it is an explicit choice (calendar
+      // selection or the retry-failed button), confirmed before submit.
       startPolling();
     } catch (e) {
       progressError.value = `加载补数进度失败：${(e as Error)?.message || String(e)}`;
@@ -534,8 +711,57 @@
     }
   }
 
+  /**
+   * Past submissions, independent of the queue: the progress card can only show the latest batch
+   * whose detail rows survive the daily clean-up, so without this list an older backfill becomes
+   * invisible the moment a newer one is submitted.
+   */
+  async function loadHistory() {
+    try {
+      const res = await taskService.getFillbackHistory(tid.value);
+      historyEntries.value = res.data.entries;
+      historyError.value = '';
+    } catch (e) {
+      historyError.value = `加载补数记录失败：${(e as Error)?.message || String(e)}`;
+    }
+  }
+
+  function historyRangeLabel(entry: FillbackHistoryEntry) {
+    if (!entry.startDate) return '-';
+    if (!entry.endDate || entry.endDate === entry.startDate) {
+      return entry.startDate;
+    }
+    return entry.dateCount > 0
+      ? `${entry.startDate} ~ ${entry.endDate}（${entry.dateCount} 天）`
+      : `${entry.startDate} ~ ${entry.endDate}`;
+  }
+
+  function historyShortLabel(entry: FillbackHistoryEntry) {
+    if (!entry.startDate) return '日期未知';
+    if (!entry.endDate || entry.endDate === entry.startDate) {
+      return entry.startDate;
+    }
+    return `${entry.startDate} ~ ${entry.endDate}`;
+  }
+
+  function isCurrentBatchEntry(entry: FillbackHistoryEntry) {
+    return !!progress.value?.batchId && progress.value.batchId === entry.batchId;
+  }
+
   async function submit() {
     if (!canSubmit.value) return;
+    // Re-check right before submitting: a date may have finished since it was picked.
+    await refreshCollected();
+    if (repeatDates.value.length > 0) {
+      repeatConfirmOpen.value = true;
+      return;
+    }
+    await doSubmit();
+  }
+
+  async function doSubmit() {
+    if (submitting.value) return;
+    repeatConfirmOpen.value = false;
     submitting.value = true;
     submitError.value = '';
     try {
@@ -550,7 +776,7 @@
       } else {
         notify('所有日期均被跳过，请查看原因', 'warning');
       }
-      await loadProgress(res.data.batchId);
+      await Promise.all([loadProgress(res.data.batchId), loadHistory()]);
     } catch (e) {
       submitError.value = `补数提交失败：${(e as Error)?.message || String(e)}`;
       notify(submitError.value, 'error');
@@ -564,7 +790,8 @@
     active => {
       if (active) {
         if (!progress.value && !loading.value) {
-          loadProgress();
+          void loadProgress();
+          void loadHistory();
         } else {
           startPolling();
         }
@@ -585,7 +812,15 @@
     pendingRange.value = [];
     currentBatchId.value = null;
     capabilityLoaded.value = false;
-    if (props.active) loadProgress();
+    collectedDates.value = {};
+    collectedToken += 1;
+    repeatConfirmOpen.value = false;
+    historyEntries.value = [];
+    historyError.value = '';
+    if (props.active) {
+      void loadProgress();
+      void loadHistory();
+    }
   });
 
   onUnmounted(stopPolling);
@@ -638,6 +873,23 @@
     font-weight: 600;
   }
 
+  .picker-history {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .picker-history__label {
+    color: rgba(var(--v-theme-on-surface), 0.64);
+    font-size: 0.8rem;
+  }
+
+  .picker-history__more {
+    color: rgba(var(--v-theme-on-surface), 0.5);
+    font-size: 0.78rem;
+  }
+
   .selected-ranges {
     margin-top: 20px;
     padding-top: 16px;
@@ -677,6 +929,25 @@
   .selection-summary--error {
     color: rgb(var(--v-theme-error));
     background: rgba(var(--v-theme-error), 0.06);
+  }
+
+  .repeat-date-list {
+    margin: 0 0 0 18px;
+    padding: 0;
+    font-family: 'SF Mono', Monaco, Consolas, monospace;
+    font-size: 0.86rem;
+    line-height: 1.8;
+  }
+
+  .history-row--current td {
+    background: rgba(var(--v-theme-primary), 0.06);
+  }
+
+  .history-hint {
+    margin: 10px 0 0;
+    color: rgba(var(--v-theme-on-surface), 0.55);
+    font-size: 0.8rem;
+    line-height: 1.6;
   }
 
   .fillback-actions {
