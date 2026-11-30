@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -28,9 +29,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>Every panel shares one business-date window and one "valid table" definition
  * (source enabled, table not paused, not retired), so a single page never mixes two
- * time anchors or silently reports retired tables. The six anomaly types are queried
- * separately and merged per table, because a table can be both stale and missing while
- * the tab counts still need to stay per type.</p>
+ * time anchors or silently reports retired tables. The row/timing panels read a single
+ * aggregate pass and are split per type in Java; a table can be both stale and missing
+ * while the tab counts still stay per type.</p>
  */
 @Service
 @AllArgsConstructor
@@ -71,15 +72,6 @@ public class InsightService
         v.created_at::date as created_date
         """;
 
-    private static final String DAILY_CTE = """
-        daily as (
-          select distinct on (tid, biz_date) tid, biz_date, total_recs, take_secs
-          from etl_statistic
-          where biz_date >= ?::date and biz_date <= ?::date
-          order by tid, biz_date desc, start_at desc nulls last, id desc
-        )
-        """;
-
     private final JdbcTemplate jdbcTemplate;
     private final SystemConfigService configService;
     private final CalendarService calendarService;
@@ -93,16 +85,13 @@ public class InsightService
 
         Map<Integer, Thresholds> thresholds = loadThresholds();
         Map<Long, ItemBuilder> builders = new LinkedHashMap<>();
-        collect(builders, filterByThresholds(queryNoChange(window, filter), TYPE_NO_CHANGE, thresholds),
-            TYPE_NO_CHANGE);
-        collect(builders, filterByThresholds(queryEmptyCollect(window, filter), TYPE_EMPTY, thresholds),
-            TYPE_EMPTY);
-        collect(builders, filterByThresholds(queryLowChange(window, filter), TYPE_LOW_CHANGE, thresholds),
-            TYPE_LOW_CHANGE);
-        collect(builders, filterByThresholds(queryHighChange(window, filter), TYPE_HIGH_CHANGE, thresholds),
-            TYPE_HIGH_CHANGE);
-        collect(builders, filterByThresholds(queryTimeChange(window, filter), TYPE_TIME_CHANGE, thresholds),
-            TYPE_TIME_CHANGE);
+        // One pass over the window yields every per-table aggregate; the five anomaly panels
+        // differ only in how they read min/max, so splitting them in SQL meant five identical
+        // scans of etl_statistic (the entire cost at 90-365 day windows).
+        List<Map<String, Object>> panelRows = queryPanels(window, filter);
+        for (Map<String, Object> row : panelRows) {
+            collectPanels(builders, row, thresholds);
+        }
         collect(builders, queryReconcileFail(window, filter), TYPE_RECONCILE);
         collectMissing(builders, window, filter, query);
 
@@ -146,7 +135,7 @@ public class InsightService
 
         InsightResponse.Summary summary = new InsightResponse.Summary(
             countMonitored(filter),
-            countTablesWithStats(window, filter),
+            panelRows.size(),
             builders.size(),
             byType,
             sourceSummary(filter, builders));
@@ -163,35 +152,22 @@ public class InsightService
             items.size());
     }
 
-    private List<Map<String, Object>> queryNoChange(Window window, Filter filter)
+    /**
+     * Every per-table aggregate the anomaly panels need, in one scan of the window.
+     *
+     * <p>{@code etl_statistic} has a UNIQUE (tid, biz_date) constraint, so the old
+     * {@code distinct on (tid, biz_date)} that forced a full sort of the window was redundant.
+     * The panel split now happens in Java: noChange/empty/low/high read min/max of total_recs,
+     * timeChange reads min/max of take_secs.</p>
+     */
+    private List<Map<String, Object>> queryPanels(Window window, Filter filter)
     {
         String sql = """
-            with %s,
-            agg as (
-              select d.tid,
-                     min(d.biz_date) as start_date,
-                     max(d.biz_date) as end_date,
-                     count(*) as day_count,
-                     min(d.total_recs) as min_recs,
-                     max(d.total_recs) as max_recs
-              from daily d
-              join vw_etl_table_with_source v on v.id = d.tid
-              where 1 = 1 %s
-              group by d.tid
-              having count(*) >= 1 and min(d.total_recs) = max(d.total_recs) and max(d.total_recs) > 0
-            )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs
-            from agg a
-            join vw_etl_table_with_source v on v.id = a.tid
-            order by a.max_recs desc, v.id
-            """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
-    }
-
-    private List<Map<String, Object>> queryEmptyCollect(Window window, Filter filter)
-    {
-        String sql = """
-            with %s,
+            with daily as (
+              select tid, biz_date, total_recs, take_secs
+              from etl_statistic
+              where biz_date >= ?::date and biz_date <= ?::date
+            ),
             agg as (
               select d.tid,
                      min(d.biz_date) as start_date,
@@ -199,107 +175,84 @@ public class InsightService
                      count(*) as day_count,
                      min(d.total_recs) as min_recs,
                      max(d.total_recs) as max_recs,
-                     sum(case when d.total_recs = 0 then 1 else 0 end) as zero_days
-              from daily d
-              join vw_etl_table_with_source v on v.id = d.tid
-              where 1 = 1 %s
-              group by d.tid
-              having count(*) >= 1 and min(d.total_recs) = 0
-            )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs, a.zero_days
-            from agg a
-            join vw_etl_table_with_source v on v.id = a.tid
-            order by a.zero_days desc, a.max_recs desc, v.id
-            """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
-    }
-
-    private List<Map<String, Object>> queryLowChange(Window window, Filter filter)
-    {
-        String sql = """
-            with %s,
-            agg as (
-              select d.tid,
-                     min(d.biz_date) as start_date,
-                     max(d.biz_date) as end_date,
-                     count(*) as day_count,
-                     min(d.total_recs) as min_recs,
-                     max(d.total_recs) as max_recs
-              from daily d
-              join vw_etl_table_with_source v on v.id = d.tid
-              where 1 = 1 %s
-              group by d.tid
-              having count(*) >= 1
-                 and min(d.total_recs) > 0
-                 and round(abs(max(d.total_recs) - min(d.total_recs)) * 100.0
-                           / nullif(min(d.total_recs), 0), 2) > 0
-            )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
-                   round(abs(a.max_recs - a.min_recs) * 100.0 / nullif(a.min_recs, 0), 2) as change_rate_pct
-            from agg a
-            join vw_etl_table_with_source v on v.id = a.tid
-            order by change_rate_pct asc, a.max_recs desc, v.id
-            """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
-    }
-
-    private List<Map<String, Object>> queryHighChange(Window window, Filter filter)
-    {
-        String sql = """
-            with %s,
-            agg as (
-              select d.tid,
-                     min(d.biz_date) as start_date,
-                     max(d.biz_date) as end_date,
-                     count(*) as day_count,
-                     min(d.total_recs) as min_recs,
-                     max(d.total_recs) as max_recs
-              from daily d
-              join vw_etl_table_with_source v on v.id = d.tid
-              where 1 = 1 %s
-              group by d.tid
-              having count(*) >= 1
-                 and min(d.total_recs) > 0
-            )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
-                   round(abs(a.max_recs - a.min_recs) * 100.0 / nullif(a.min_recs, 0), 2) as change_rate_pct
-            from agg a
-            join vw_etl_table_with_source v on v.id = a.tid
-            order by change_rate_pct desc, a.max_recs desc, v.id
-            """.formatted(DAILY_CTE, filter.where(), COMMON_COLUMNS);
-        return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
-    }
-
-    private List<Map<String, Object>> queryTimeChange(Window window, Filter filter)
-    {
-        String sql = """
-            with daily as (
-              select distinct on (tid, biz_date) tid, biz_date, take_secs
-              from etl_statistic
-              where biz_date >= ?::date and biz_date <= ?::date
-              order by tid, biz_date desc, start_at desc nulls last, id desc
-            ),
-            agg as (
-              select d.tid,
-                     min(d.biz_date) as start_date,
-                     max(d.biz_date) as end_date,
-                     count(*) as day_count,
+                     count(*) filter (where d.total_recs = 0) as zero_days,
                      min(d.take_secs) as min_secs,
                      max(d.take_secs) as max_secs
               from daily d
               join vw_etl_table_with_source v on v.id = d.tid
               where 1 = 1 %s
               group by d.tid
-              having count(*) >= 1
-                 and min(d.take_secs) > 0
             )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_secs, a.max_secs,
-                   round(abs(a.max_secs - a.min_secs) * 100.0 / nullif(a.min_secs, 0), 2) as time_change_rate_pct
+            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
+                   a.zero_days, a.min_secs, a.max_secs
             from agg a
             join vw_etl_table_with_source v on v.id = a.tid
-            order by time_change_rate_pct desc, a.max_secs desc, v.id
             """.formatted(filter.where(), COMMON_COLUMNS);
         return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
+    }
+
+    /**
+     * Applies one table's window aggregates to each anomaly type, mirroring the old per-panel
+     * HAVING clauses plus the source's own thresholds.
+     */
+    private void collectPanels(Map<Long, ItemBuilder> builders, Map<String, Object> row,
+        Map<Integer, Thresholds> thresholds)
+    {
+        Integer sid = toInteger(row.get("sid"));
+        Thresholds threshold = sid == null ? DEFAULT_THRESHOLDS
+            : thresholds.getOrDefault(sid, DEFAULT_THRESHOLDS);
+        Integer days = toInteger(row.get("day_count"));
+        if (days == null || days < threshold.minDays()) {
+            return;
+        }
+        Long minRecs = toLong(row.get("min_recs"));
+        Long maxRecs = toLong(row.get("max_recs"));
+        Map<String, Object> enriched = null;
+        if (minRecs != null && maxRecs != null && minRecs > 0) {
+            double changeRate = round2(Math.abs(maxRecs - minRecs) * 100.0 / minRecs);
+            if (minRecs.equals(maxRecs)) {
+                collect(builders, List.of(row), TYPE_NO_CHANGE);
+            }
+            else if (changeRate > 0 && changeRate < threshold.lowRate()) {
+                enriched = putRate(row, "change_rate_pct", changeRate);
+                collect(builders, List.of(enriched), TYPE_LOW_CHANGE);
+            }
+            if (changeRate > threshold.highRate()) {
+                if (enriched == null) {
+                    enriched = putRate(row, "change_rate_pct", changeRate);
+                }
+                collect(builders, List.of(enriched), TYPE_HIGH_CHANGE);
+            }
+        }
+        else if (minRecs != null && minRecs == 0) {
+            collect(builders, List.of(row), TYPE_EMPTY);
+        }
+
+        Integer minSecs = toInteger(row.get("min_secs"));
+        Integer maxSecs = toInteger(row.get("max_secs"));
+        if (minSecs != null && maxSecs != null && minSecs > 0) {
+            double timeRate = round2(Math.abs(maxSecs - minSecs) * 100.0 / minSecs);
+            if (timeRate > threshold.timeRate()) {
+                collect(builders, List.of(putRate(row, "time_change_rate_pct", timeRate)),
+                    TYPE_TIME_CHANGE);
+            }
+        }
+    }
+
+    /**
+     * Copies the aggregate row before injecting a computed rate; JDBC row maps are shared by
+     * every type check on the same table and must not be mutated in place.
+     */
+    private static Map<String, Object> putRate(Map<String, Object> row, String key, double rate)
+    {
+        Map<String, Object> copy = new HashMap<>(row);
+        copy.put(key, rate);
+        return copy;
+    }
+
+    private static double round2(double value)
+    {
+        return Math.round(value * 100.0) / 100.0;
     }
 
     private List<Map<String, Object>> queryReconcileFail(Window window, Filter filter)
@@ -346,15 +299,10 @@ public class InsightService
         List<Long> tids = items.stream().map(InsightResponse.Item::tid).toList();
         String placeholders = tids.stream().map(id -> "?").collect(Collectors.joining(","));
         String sql = """
-            with daily as (
-              select distinct on (tid, biz_date) tid, biz_date, total_recs, take_secs
-              from etl_statistic
-              where biz_date >= ?::date and biz_date <= ?::date
-                and tid in (%s)
-              order by tid, biz_date desc, start_at desc nulls last, id desc
-            )
             select tid, biz_date, total_recs, take_secs
-            from daily
+            from etl_statistic
+            where biz_date >= ?::date and biz_date <= ?::date
+              and tid in (%s)
             order by tid, biz_date
             """.formatted(placeholders);
         List<Object> params = new ArrayList<>();
@@ -395,6 +343,12 @@ public class InsightService
         return result;
     }
 
+    /**
+     * Missing days are the expected calendar dates minus the dates that actually have a statistic.
+     * The expected set is already computed in Java, so the query only has to ship each table's
+     * collected dates; the old SQL cross-joined every table with every cached day and aggregated
+     * the misses, which cost seconds per calendar on a year-long window for a set difference.
+     */
     private void collectMissing(Map<Long, ItemBuilder> builders, Window window, Filter filter, InsightQuery query)
     {
         LocalDate bizDate = window.to();
@@ -403,8 +357,35 @@ public class InsightService
             if (expected.isEmpty()) {
                 continue;
             }
-            for (Map<String, Object> row : queryMissingForCalendar(window, filter, calendar, expected)) {
-                collect(builders, List.of(row), TYPE_MISSING);
+            for (Map<String, Object> row : queryMissingActuals(window, filter, calendar)) {
+                LocalDate createdDate = toLocalDate(row.get("created_date"));
+                if (createdDate == null) {
+                    createdDate = window.from();
+                }
+                Set<LocalDate> actual = toDateSet(row.get("dates"));
+                List<LocalDate> missing = new ArrayList<>();
+                int expectedDays = 0;
+                for (LocalDate date : expected) {
+                    if (date.isBefore(createdDate)) {
+                        continue;
+                    }
+                    expectedDays++;
+                    if (!actual.contains(date)) {
+                        missing.add(date);
+                    }
+                }
+                if (missing.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> computed = new HashMap<>(row);
+                computed.put("expected_days", expectedDays);
+                computed.put("actual_days", expectedDays - missing.size());
+                computed.put("missing_days", missing.size());
+                computed.put("first_missing_date", missing.get(0));
+                computed.put("last_missing_date", missing.get(missing.size() - 1));
+                computed.put("missing_dates", missing.stream().map(LocalDate::toString)
+                    .collect(Collectors.joining(" | ")));
+                collect(builders, List.of(computed), TYPE_MISSING);
             }
         }
     }
@@ -417,14 +398,10 @@ public class InsightService
         return etlTableRepo.findCalendarsInUse();
     }
 
-    private List<Map<String, Object>> queryMissingForCalendar(Window window, Filter filter, String calendar,
-        List<LocalDate> expected)
+    private List<Map<String, Object>> queryMissingActuals(Window window, Filter filter, String calendar)
     {
         String sql = """
-            with date_span as (
-              select unnest(?::date[]) as biz_date
-            ),
-            valid_tables as (
+            with valid_tables as (
               select v.id as tid,
                      v.sid,
                      v.name as source_name,
@@ -443,45 +420,14 @@ public class InsightService
                 and coalesce(nullif(v.calendar, ''), 'NATURAL_DAY') = ?
                 %s
             ),
-            daily as (
-              select distinct on (tid, biz_date) tid, biz_date
-              from etl_statistic
-              where biz_date >= ?::date and biz_date <= ?::date
-              order by tid, biz_date desc, start_at desc nulls last, id desc
-            ),
-            expected as (
-              select t.tid, count(*) as expected_days
-              from valid_tables t
-              join date_span d on d.biz_date >= t.created_date
-              group by t.tid
-            ),
-            missing as (
-              select t.tid, d.biz_date
-              from valid_tables t
-              cross join date_span d
-              left join daily s on s.tid = t.tid and s.biz_date = d.biz_date
-              where s.tid is null
-                and d.biz_date >= t.created_date
-            ),
-            missing_agg as (
-              select t.tid,
-                     t.source_db,
-                     t.source_table,
-                     t.target_db,
-                     t.target_table,
-                     t.created_date,
-                     count(*) as missing_days,
-                     min(m.biz_date) as first_missing_date,
-                     max(m.biz_date) as last_missing_date,
-                     string_agg(to_char(m.biz_date, 'YYYY-MM-DD'), ' | ' order by m.biz_date) as missing_dates
-              from missing m
-              join valid_tables t on t.tid = m.tid
-              group by t.tid, t.source_db, t.source_table, t.target_db, t.target_table, t.created_date
-            ),
             actual as (
-              select d.tid, max(d.biz_date) as last_collect_date
-              from daily d
-              group by d.tid
+              select s.tid,
+                     array_agg(s.biz_date order by s.biz_date) as dates,
+                     max(s.biz_date) as last_collect_date
+              from etl_statistic s
+              join valid_tables t on t.tid = s.tid
+              where s.biz_date >= ?::date and s.biz_date <= ?::date
+              group by s.tid
             )
             select t.tid,
                    t.sid,
@@ -496,28 +442,39 @@ public class InsightService
                    t.write_mode,
                    t.status,
                    t.created_date,
-                   coalesce(e.expected_days, 0) as expected_days,
-                   (coalesce(e.expected_days, 0) - m.missing_days) as actual_days,
-                   m.missing_days,
-                   m.first_missing_date,
-                   m.last_missing_date,
-                   m.missing_dates,
+                   a.dates,
                    a.last_collect_date
-            from missing_agg m
-            join valid_tables t on t.tid = m.tid
-            left join expected e on e.tid = m.tid
-            left join actual a on a.tid = m.tid
-            order by m.missing_days desc, m.last_missing_date desc, t.source_db, t.source_table
+            from valid_tables t
+            left join actual a on a.tid = t.tid
             """.formatted(filter.where());
 
         List<Object> params = new ArrayList<>();
-        params.add(toDateArrayLiteral(expected));
         params.add(window.from());
         params.add(calendar);
         params.addAll(filter.params());
         params.add(window.from());
         params.add(window.to());
         return jdbcTemplate.queryForList(sql, params.toArray());
+    }
+
+    private static Set<LocalDate> toDateSet(Object value)
+    {
+        Set<LocalDate> dates = new HashSet<>();
+        if (value instanceof java.sql.Array array) {
+            try {
+                for (Object item : (Object[]) array.getArray()) {
+                    LocalDate date = toLocalDate(item);
+                    if (date != null) {
+                        dates.add(date);
+                    }
+                }
+            }
+            catch (java.sql.SQLException ex) {
+                // A failed array read would silently turn every day into "missing"; surface it.
+                throw new IllegalStateException("cannot read statistic dates", ex);
+            }
+        }
+        return dates;
     }
 
     private void collect(Map<Long, ItemBuilder> builders, List<Map<String, Object>> rows, String type)
@@ -567,13 +524,14 @@ public class InsightService
         }
         List<Long> tids = new ArrayList<>(builders.keySet());
         String placeholders = tids.stream().map(id -> "?").collect(Collectors.joining(","));
+        // UNIQUE (tid, biz_date) makes the distinct-on redundant; without it the (tid, biz_date)
+        // index feeds the window function in order and the query stops spilling to disk.
         String sql = """
             with daily as (
-              select distinct on (tid, biz_date) tid, biz_date, total_recs
+              select tid, biz_date, total_recs
               from etl_statistic
               where biz_date >= ?::date and biz_date <= ?::date
                 and tid in (%s)
-              order by tid, biz_date desc, start_at desc nulls last, id desc
             ),
             changes as (
               select tid,
@@ -977,23 +935,6 @@ public class InsightService
         return count == null ? 0 : count;
     }
 
-    private long countTablesWithStats(Window window, Filter filter)
-    {
-        String sql = """
-            select count(distinct s.tid)
-            from etl_statistic s
-            join vw_etl_table_with_source v on v.id = s.tid
-            where s.biz_date >= ?::date and s.biz_date <= ?::date
-            %s
-            """.formatted(filter.where());
-        List<Object> params = new ArrayList<>();
-        params.add(window.from());
-        params.add(window.to());
-        params.addAll(filter.params());
-        Long count = jdbcTemplate.queryForObject(sql, Long.class, params.toArray());
-        return count == null ? 0 : count;
-    }
-
     private static List<Object> windowParams(Window window, Filter filter)
     {
         List<Object> params = new ArrayList<>();
@@ -1004,9 +945,9 @@ public class InsightService
     }
 
     /**
-     * Thresholds live on the collection source. The SQL queries deliberately return every
-     * candidate and this filter applies the source's own low/high/runtime/min-days values,
-     * so a noisy CRM source and a stable dimension source can use different tolerances.
+     * Thresholds live on the collection source. The panel query returns every candidate and
+     * {@link #collectPanels} applies the source's own low/high/runtime/min-days values, so a
+     * noisy CRM source and a stable dimension source can use different tolerances.
      */
     private Map<Integer, Thresholds> loadThresholds()
     {
@@ -1027,43 +968,6 @@ public class InsightService
                 toInteger(row.get("min_days")) == null ? DEFAULT_THRESHOLDS.minDays() : toInteger(row.get("min_days"))));
         }
         return thresholds;
-    }
-
-    private static List<Map<String, Object>> filterByThresholds(
-        List<Map<String, Object>> rows, String type, Map<Integer, Thresholds> configured)
-    {
-        List<Map<String, Object>> filtered = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            Integer sid = toInteger(row.get("sid"));
-            Thresholds threshold = sid == null ? DEFAULT_THRESHOLDS
-                : configured.getOrDefault(sid, DEFAULT_THRESHOLDS);
-            Integer days = toInteger(row.get("day_count"));
-            if (days == null || days < threshold.minDays()) {
-                continue;
-            }
-            Double rate = switch (type) {
-                case TYPE_LOW_CHANGE, TYPE_HIGH_CHANGE -> toDouble(row.get("change_rate_pct"));
-                case TYPE_TIME_CHANGE -> toDouble(row.get("time_change_rate_pct"));
-                default -> null;
-            };
-            if (type.equals(TYPE_LOW_CHANGE)) {
-                if (rate == null || rate <= 0 || rate >= threshold.lowRate()) {
-                    continue;
-                }
-            }
-            else if (type.equals(TYPE_HIGH_CHANGE)) {
-                if (rate == null || rate <= threshold.highRate()) {
-                    continue;
-                }
-            }
-            else if (type.equals(TYPE_TIME_CHANGE)) {
-                if (rate == null || rate <= threshold.timeRate()) {
-                    continue;
-                }
-            }
-            filtered.add(row);
-        }
-        return filtered;
     }
 
     private static Window resolveWindow(InsightQuery query, LocalDate bizDate)
@@ -1151,11 +1055,6 @@ public class InsightService
     private static boolean hasText(String value)
     {
         return value != null && !value.isBlank();
-    }
-
-    private static String toDateArrayLiteral(List<LocalDate> dates)
-    {
-        return dates.stream().map(LocalDate::toString).collect(Collectors.joining(",", "{", "}"));
     }
 
     private static LocalDate toLocalDate(Object value)
