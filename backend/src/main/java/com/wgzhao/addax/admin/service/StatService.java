@@ -625,6 +625,7 @@ public class StatService
             JOIN etl_table t
               ON a.tid = t.id
             WHERE t.status <> 'X'
+              AND t.retired_at is null
               AND a.day_count >= 2
               AND a.min_secs > 0
               AND round(abs(a.max_secs - a.min_secs) * 100.0 / nullif(a.min_secs, 0), 2) > ?

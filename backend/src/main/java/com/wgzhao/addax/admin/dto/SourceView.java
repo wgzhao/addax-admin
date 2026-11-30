@@ -33,6 +33,7 @@ public class SourceView
     private Integer maxConcurrency;
     private String dbType;
     private JsonNode connectConfig;
+    private JsonNode insightConfig;
     private Long tableCount;
     private Long validTableCount;
 

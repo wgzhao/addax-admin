@@ -1,258 +1,207 @@
 <template>
   <div class="insight-page page-shell">
-    <PageHeader title="数据洞察" subtitle="跟踪采集完整性、缺失日期与异常表。">
-      <v-chip size="small" variant="outlined" color="secondary">近 {{ filters.days }} 天</v-chip>
+    <PageHeader title="数据洞察" subtitle="按业务日期巡检采集完整性、空采、数据波动与耗时异常。">
+      <v-chip size="small" variant="outlined" color="secondary">
+        业务日期 {{ data?.bizDate || '-' }}
+      </v-chip>
+      <v-btn
+        v-if="acks.length"
+        variant="text"
+        prepend-icon="mdi-bell-off-outline"
+        @click="acksOpen = true"
+      >
+        已忽略 {{ acks.length }}
+      </v-btn>
+      <v-btn variant="text" prepend-icon="mdi-help-circle-outline" @click="explainOpen = true">
+        口径说明
+      </v-btn>
     </PageHeader>
 
-    <v-card flat class="ds-card toolbar-card filter-card">
-      <v-card-text class="ds-card__content">
-        <v-row density="comfortable" class="filter-row">
-          <v-col cols="auto">
-            <v-text-field
-              v-model.number="filters.days"
-              type="number"
-              min="1"
-              label="天数"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto">
-            <v-text-field
-              v-model.number="filters.lowRate"
-              type="number"
-              min="0"
-              label="低变化率阈值(%)"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto">
-            <v-text-field
-              v-model.number="filters.highRate"
-              type="number"
-              min="0"
-              label="高变化率阈值(%)"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto">
-            <v-text-field
-              v-model.number="filters.timeRate"
-              type="number"
-              min="0"
-              label="耗时变动率阈值(%)"
-              density="compact"
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto" class="filter-keyword">
-            <v-text-field
-              v-model="filters.keyword"
-              label="筛选(源库/表名)"
-              density="compact"
-              clearable
-              hide-details
-            />
-          </v-col>
-          <v-col cols="auto" class="filter-actions">
-            <v-btn color="primary" variant="flat" :loading="loading" @click="loadInsights">
-              查询
-            </v-btn>
-            <v-btn variant="text" :disabled="loading" @click="resetFilters"> 重置 </v-btn>
-          </v-col>
-        </v-row>
-      </v-card-text>
-    </v-card>
+    <InsightFilterBar
+      v-model="filters"
+      v-model:advanced="advancedOpen"
+      :source-options="sourceOptions"
+      :target-options="targetOptions"
+      :calendar-options="calendarOptions"
+      :db-type-options="dbTypeOptions"
+      :chips="chips"
+      :loading="loading"
+      :window-text="windowText"
+      @search="search"
+      @reset="resetFilters"
+      @apply="applyAdvanced"
+      @clear-chip="clearChip"
+    />
 
-    <v-card flat class="ds-card toolbar-card segment-card">
+    <v-alert v-if="error" type="error" variant="tonal" class="mb-3">
+      <div class="insight-error">
+        <span>{{ error }}</span>
+        <v-btn size="small" variant="text" @click="fetchData(false, true)">重试</v-btn>
+      </div>
+    </v-alert>
+
+    <InsightKpiStrip :summary="data?.summary" />
+    <InsightSourceRanking :sources="sourceSummary" @filter-source="filterBySource" />
+
+    <v-card flat class="ds-card segment-card">
       <v-card-text class="segment-card-body">
         <v-btn-toggle
-          v-model="activePanel"
+          :model-value="activeType"
           mandatory
           divided
           class="segment-toggle"
           color="primary"
+          @update:model-value="setTab"
         >
-          <v-btn value="noChange"
-            >无变化 <span class="segment-count">{{ filteredByKey.noChange.length }}</span></v-btn
-          >
-          <v-btn value="lowChange"
-            >低变化 <span class="segment-count">{{ filteredByKey.lowChange.length }}</span></v-btn
-          >
-          <v-btn value="highChange"
-            >高变化 <span class="segment-count">{{ filteredByKey.highChange.length }}</span></v-btn
-          >
-          <v-btn value="timeChange"
-            >耗时异常
-            <span class="segment-count">{{ filteredByKey.timeChange.length }}</span></v-btn
-          >
-          <v-btn value="missingCollect"
-            >缺采集
-            <span class="segment-count">{{ filteredByKey.missingCollect.length }}</span></v-btn
-          >
+          <v-btn v-for="tab in INSIGHT_TABS" :key="tab.key" :value="tab.key">
+            {{ tab.label }}
+            <span class="segment-count">{{ tabCount(tab.key) }}</span>
+          </v-btn>
         </v-btn-toggle>
       </v-card-text>
     </v-card>
 
-    <InsightPanelTable
-      v-for="panel in panels"
-      v-show="activePanel === panel.key"
-      :key="panel.key"
-      :title="panel.title"
-      :headers="panel.headers"
-      :sort-by="panel.sortBy"
-      :items="filteredByKey[panel.key]"
-      :export-name="panel.exportName"
+    <v-alert
+      v-if="lastStoppedTids.length"
+      type="success"
+      variant="tonal"
+      closable
+      class="mb-3"
+      @click:close="lastStoppedTids = []"
     >
-      <template #item.actions="{ item }">
+      <div class="insight-stop-alert">
+        <span>
+          已停采 {{ lastStoppedTids.length }} 张表，后续自动调度将跳过。
+          <router-link to="/table?status=X" class="insight-link">查看已停采表</router-link>
+        </span>
         <v-btn
-          v-if="authStore.canWrite"
+          v-if="lastStop"
           size="small"
-          color="error"
-          variant="text"
-          @click="disableTable(item)"
+          variant="flat"
+          color="success"
+          :loading="undoing"
+          @click="undoStop"
         >
-          禁用采集
+          撤销停采
         </v-btn>
-      </template>
-      <template #item.missing_dates="{ item }">
-        <div class="missing-dates-compact">
-          <span class="text-caption text-medium-emphasis">
-            {{ compactMissingDates(item) }}
-          </span>
-          <v-btn
-            size="x-small"
-            variant="text"
-            color="primary"
-            :disabled="!hasMissingDates(item)"
-            @click="openMissingDatesDialog(item)"
-          >
-            查看明细
-          </v-btn>
-        </div>
-      </template>
-    </InsightPanelTable>
+      </div>
+    </v-alert>
 
-    <ConfirmDisableDialog v-model="confirmOpen" :item="confirmItem" @confirmed="loadInsights" />
+    <InsightAnomalyTable
+      v-model:selected="selected"
+      v-model:page="page"
+      v-model:items-per-page="pageSize"
+      v-model:sort-by="sortBy"
+      :active-type="activeType"
+      :headers="headers"
+      :items="items"
+      :total="total"
+      :loading="loading"
+      :exporting="exporting"
+      @options="handleOptions"
+      @stop="openBulkStop"
+      @ack="openAck"
+      @missing="openMissingDates"
+      @export-page="exportCurrentPage"
+      @export-all="exportAll"
+    />
+
+    <InsightBulkStopDialog v-model="bulkOpen" :items="bulkItems" @stopped="onStopped" />
     <MissingDatesDialog v-model="missingOpen" :item="missingItem" :dates="missingDates" />
+    <InsightAckDialog v-model="ackOpen" :item="ackItem" @acked="onAcked" />
+    <InsightAcksDialog v-model="acksOpen" @changed="onAcksChanged" />
+    <InsightExplainDialog v-model="explainOpen" />
   </div>
 </template>
 
 <script setup lang="ts">
-  import { ref, onMounted, computed, watch } from 'vue';
-  import { monitorService } from '@/service/monitor-service';
+  import { computed, ref } from 'vue';
   import PageHeader from '@/components/PageHeader.vue';
-  import InsightPanelTable from '@/components/insight/InsightPanelTable.vue';
-  import ConfirmDisableDialog from '@/components/insight/ConfirmDisableDialog.vue';
+  import InsightFilterBar from '@/components/insight/InsightFilterBar.vue';
+  import InsightKpiStrip from '@/components/insight/InsightKpiStrip.vue';
+  import InsightSourceRanking from '@/components/insight/InsightSourceRanking.vue';
+  import InsightAnomalyTable from '@/components/insight/InsightAnomalyTable.vue';
+  import InsightBulkStopDialog from '@/components/insight/InsightBulkStopDialog.vue';
+  import InsightAckDialog from '@/components/insight/InsightAckDialog.vue';
+  import InsightAcksDialog from '@/components/insight/InsightAcksDialog.vue';
+  import InsightExplainDialog from '@/components/insight/InsightExplainDialog.vue';
   import MissingDatesDialog from '@/components/insight/MissingDatesDialog.vue';
   import {
-    createInsightPanels,
-    filterByKeyword,
-    parseMissingDates,
-    compactMissingDates,
-    hasMissingDates,
+    INSIGHT_TABS,
+    buildInsightHeaders,
   } from '@/components/insight/insight-panels';
-  import type { InsightFilters, InsightPanel } from '@/components/insight/insight-panels';
-  import { useAuthStore } from '@/stores/auth';
+  import { useInsightReport } from '@/composables/useInsightReport';
+  import { useInsightActions } from '@/composables/useInsightActions';
+  import { useInsightExport } from '@/composables/useInsightExport';
 
-  const authStore = useAuthStore();
+  const {
+    filters,
+    activeType,
+    page,
+    pageSize,
+    sortBy,
+    data,
+    items,
+    total,
+    loading,
+    error,
+    selected,
+    advancedOpen,
+    sourceOptions,
+    targetOptions,
+    calendarOptions,
+    dbTypeOptions,
+    chips,
+    windowText,
+    sourceSummary,
+    fetchData,
+    search,
+    setTab,
+    applyAdvanced,
+    clearChip,
+    resetFilters,
+    filterBySource,
+    handleOptions,
+    tabCount,
+    currentParams,
+  } = useInsightReport();
 
-  const defaultFilters: InsightFilters = {
-    days: 15,
-    lowRate: 2,
-    highRate: 40,
-    timeRate: 40,
-    keyword: '',
-  };
-
-  const filters = ref({ ...defaultFilters });
-  const loading = ref(false);
-  const activePanel = ref<InsightPanel['key']>('noChange');
-
-  const data = ref<Record<InsightPanel['key'], Array<Map<string, any>>>>({
-    noChange: [],
-    lowChange: [],
-    highChange: [],
-    timeChange: [],
-    missingCollect: [],
+  const {
+    bulkOpen,
+    bulkItems,
+    lastStoppedTids,
+    lastStop,
+    undoing,
+    openBulkStop,
+    onStopped,
+    undoStop,
+    acks,
+    acksOpen,
+    ackOpen,
+    ackItem,
+    openAck,
+    onAcked,
+    onAcksChanged,
+    missingOpen,
+    missingItem,
+    missingDates,
+    openMissingDates,
+  } = useInsightActions({
+    items,
+    selected,
+    refresh: () => fetchData(false, true),
   });
 
-  const panels = computed(() => createInsightPanels(filters.value));
-
-  const filteredByKey = computed(() => ({
-    noChange: filterByKeyword(data.value.noChange, filters.value.keyword),
-    lowChange: filterByKeyword(data.value.lowChange, filters.value.keyword),
-    highChange: filterByKeyword(data.value.highChange, filters.value.keyword),
-    timeChange: filterByKeyword(data.value.timeChange, filters.value.keyword),
-    missingCollect: filterByKeyword(data.value.missingCollect, filters.value.keyword),
-  }));
-
-  const loadInsights = async () => {
-    loading.value = true;
-    try {
-      const params = {
-        days: filters.value.days,
-      };
-      const [noChange, lowChange, highChange, timeChange, missingCollect] = await Promise.all([
-        monitorService.insightNoChange(params),
-        monitorService.insightLowChange({ ...params, threshold: filters.value.lowRate }),
-        monitorService.insightHighChange({ ...params, threshold: filters.value.highRate }),
-        monitorService.insightTimeChange({ ...params, threshold: filters.value.timeRate }),
-        monitorService.insightMissingCollect(params),
-      ]);
-      data.value.noChange = noChange ?? [];
-      data.value.lowChange = lowChange ?? [];
-      data.value.highChange = highChange ?? [];
-      data.value.timeChange = timeChange ?? [];
-      data.value.missingCollect = missingCollect ?? [];
-    } catch (error) {
-      console.error('Failed to load insight data:', error);
-    } finally {
-      loading.value = false;
-    }
-  };
-
-  const resetFilters = () => {
-    filters.value = { ...defaultFilters };
-    loadInsights();
-  };
-
-  onMounted(() => {
-    loadInsights();
+  const { exporting, exportCurrentPage, exportAll } = useInsightExport({
+    items,
+    total,
+    activeType,
+    data,
+    currentParams,
   });
 
-  const confirmOpen = ref(false);
-  const confirmItem = ref<any>(null);
-
-  // Keep parity with the previous inline dialog: clear the item when closed
-  watch(confirmOpen, value => {
-    if (!value) confirmItem.value = null;
-  });
-
-  const disableTable = (item: any) => {
-    if (!item?.tid) return;
-    confirmItem.value = item;
-    confirmOpen.value = true;
-  };
-
-  const missingOpen = ref(false);
-  const missingItem = ref<any>(null);
-  const missingDates = ref<string[]>([]);
-
-  watch(missingOpen, value => {
-    if (!value) {
-      missingItem.value = null;
-      missingDates.value = [];
-    }
-  });
-
-  const openMissingDatesDialog = (item: any) => {
-    missingItem.value = item;
-    missingDates.value = parseMissingDates(item?.missing_dates);
-    missingOpen.value = true;
-  };
+  const headers = computed(() => buildInsightHeaders(activeType.value));
+  const explainOpen = ref(false);
 </script>
 
 <route lang="json">
@@ -272,6 +221,22 @@
     min-width: 0;
   }
 
+  .insight-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .insight-stop-alert {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
   .segment-card-body {
     padding: 10px 12px;
   }
@@ -289,40 +254,13 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .filter-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    justify-content: flex-end;
+  .insight-link {
+    color: rgb(var(--v-theme-primary));
+    text-decoration: none;
+    font-size: 13px;
   }
 
-  .filter-row {
-    flex-wrap: wrap;
-    align-items: center;
-    row-gap: 8px;
-  }
-
-  .filter-keyword {
-    min-width: 220px;
-    flex: 1 1 260px;
-  }
-
-  .missing-dates-compact {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  @media (max-width: 960px) {
-    .filter-actions {
-      width: 100%;
-      justify-content: flex-start;
-    }
-
-    .filter-keyword {
-      min-width: 100%;
-    }
+  .insight-link:hover {
+    text-decoration: underline;
   }
 </style>

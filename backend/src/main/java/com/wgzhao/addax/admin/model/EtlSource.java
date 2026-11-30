@@ -98,6 +98,15 @@ public class EtlSource
     @Column(name = "connect_config", columnDefinition = "jsonb")
     private JsonNode connectConfig;
 
+    /**
+     * Data-insight thresholds for every table under this source:
+     * {@code lowRate}, {@code highRate}, {@code timeRate} (percent) and {@code minDays}.
+     * NULL means the platform defaults.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "insight_config", columnDefinition = "jsonb")
+    private JsonNode insightConfig;
+
     // ===== computed fields for UI =====
     @org.hibernate.annotations.Formula("(select count(1) from etl_table t where t.sid = id)")
     private Long tableCount;

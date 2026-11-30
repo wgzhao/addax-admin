@@ -193,6 +193,14 @@ export interface EtlSource {
   maxConcurrency?: number; // 最大并发数
   dbType?: string; // mysql/postgresql/.../mongodb/elasticsearch，后端写入
   connectConfig?: MongoConnectConfig | EsConnectConfig | null; // 非 JDBC 源的结构化连接配置（不含密码）
+  insightConfig?: InsightThresholds | null; // 数据洞察阈值；空=平台默认
+}
+
+export interface InsightThresholds {
+  lowRate?: number; // 低变化率阈值(%)
+  highRate?: number; // 高变化率阈值(%)
+  timeRate?: number; // 耗时变动率阈值(%)
+  minDays?: number; // 参与判定的最少有记录天数
 }
 
 export interface MongoConnectConfig {

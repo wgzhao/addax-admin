@@ -107,6 +107,7 @@ public class SourceController
         }
         // 校验采集时间与切日时间的距离，创建时如果不满足规则则直接失败并返回提示
         validateStartAt(etlSource.getStartAt());
+        validateInsightConfig(etlSource.getInsightConfig());
         etlSource.setCalendar(normalizeCalendar(etlSource.getCalendar()));
         EtlSource saved = sourceService.create(etlSource);
         auditRecorder.success("SOURCE_CREATED", "CONFIG", "WARNING", "ETL_SOURCE",
@@ -137,6 +138,7 @@ public class SourceController
         }
         // 校验采集时间与切日时间的距离，更新时如果不满足规则则直接失败并返回提示
         validateStartAt(etlSource.getStartAt());
+        validateInsightConfig(etlSource.getInsightConfig());
         etlSource.setCalendar(normalizeCalendar(etlSource.getCalendar()));
         // Capture the comparison before save(): findById() and save() share the persistence context,
         // so merge() updates the managed instance `existing` points at and a later comparison would
@@ -374,6 +376,30 @@ public class SourceController
     }
 
     // 验证采集时间与系统配置的切日时间间隔是否过近（最小间隔 10 分钟）
+    /**
+     * Insight thresholds are free-form JSON on the entity, so validate the four numbers the
+     * report will read. Unknown keys are ignored; malformed numbers must not reach SQL casts.
+     */
+    private void validateInsightConfig(tools.jackson.databind.JsonNode config)
+    {
+        if (config == null || config.isNull()) {
+            return;
+        }
+        if (!config.isObject()) {
+            throw new ApiException(400, "数据质量阈值必须是一个 JSON 对象");
+        }
+        for (String key : List.of("lowRate", "highRate", "timeRate")) {
+            tools.jackson.databind.JsonNode value = config.get(key);
+            if (value != null && (!value.isNumber() || value.asDouble() < 0)) {
+                throw new ApiException(400, key + " 必须是不小于 0 的数字");
+            }
+        }
+        tools.jackson.databind.JsonNode minDays = config.get("minDays");
+        if (minDays != null && (!minDays.isNumber() || minDays.asInt() < 1)) {
+            throw new ApiException(400, "minDays 必须是不小于 1 的整数");
+        }
+    }
+
     private void validateStartAt(LocalTime startAt)
     {
         if (startAt == null) {
