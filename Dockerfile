@@ -12,10 +12,6 @@ WORKDIR /build
 COPY pom.xml /build/pom.xml
 COPY backend /build/backend
 
-# Why: the backend bundles scripts/schema.sql and scripts/data.sql as classpath resources so a fresh
-# database is created by the image itself; keep the same relative layout the pom expects.
-COPY scripts/schema.sql scripts/data.sql /build/scripts/
-
 # Why: keep the original module layout so relativePath (../pom.xml) resolves correctly
 # Install parent POM to local repository (no modules)
 RUN mvn -N -f pom.xml install
