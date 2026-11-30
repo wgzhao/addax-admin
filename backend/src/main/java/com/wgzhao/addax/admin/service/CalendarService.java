@@ -95,6 +95,61 @@ public class CalendarService
     }
 
     /**
+     * Same answer for an explicit clock. A refresh round uses this so every table in the round is
+     * anchored to one instant; otherwise a round that straddles the switch time would stamp the
+     * first tables with the previous period's date and the rest with the new one.
+     */
+    public LocalDate businessDate(String calendar, LocalDate today, LocalTime now)
+    {
+        return businessDate(resolve(calendar), dictService.getSwitchTimeAsTime(), today, now);
+    }
+
+    /**
+     * The date {@code calendar} covers at or before {@code date}. A natural calendar covers every
+     * date; a drained or unreadable calendar falls back to the given date so a fillback still has
+     * a deterministic anchor.
+     */
+    public LocalDate calendarDateAtOrBefore(String calendar, LocalDate date)
+    {
+        CalendarType type = resolve(calendar);
+        if (!type.isDictBacked()) {
+            return date;
+        }
+        return lastDateOnOrBefore(type, date).orElse(date);
+    }
+
+    /**
+     * Context used to generate a scheduled template: the effective date follows the table's own
+     * calendar, and the explicit calendars resolve at or before it.
+     */
+    public RunDateContext contextForTable(String calendar)
+    {
+        return contextForTable(calendar, LocalDate.now(), LocalTime.now());
+    }
+
+    public RunDateContext contextForTable(String calendar, LocalDate today, LocalTime now)
+    {
+        LocalDate effective = businessDate(resolve(calendar), dictService.getSwitchTimeAsTime(), today, now);
+        // Derive the other calendars from the effective date rather than from the wall clock. The
+        // context then depends only on the run date, so a template regenerated at execution equals
+        // the one the day-cut produced for that date — including cross-calendar partition bindings
+        // on the first day after a holiday.
+        return contextForRun(calendar, effective);
+    }
+
+    /**
+     * Context for an explicitly dated run (fillback or manual run): the effective date is the one
+     * the caller asked for, and every other calendar resolves at or before it. Deriving them from
+     * the requested date instead of the wall clock keeps retries and late dispatch reproducible.
+     */
+    public RunDateContext contextForRun(String calendar, LocalDate effective)
+    {
+        return new RunDateContext(effective, effective,
+            calendarDateAtOrBefore(CalendarType.WORK_DAY.name(), effective),
+            calendarDateAtOrBefore(CalendarType.TRADE_DAY.name(), effective));
+    }
+
+    /**
      * Calendar date of the business period that is open right now, i.e. the date a trigger has to be
      * judged against. The switch time opens a new period, so a trigger before it (early morning) still
      * belongs to the previous calendar day: 01:30 on Saturday collects Friday's trading data, and the

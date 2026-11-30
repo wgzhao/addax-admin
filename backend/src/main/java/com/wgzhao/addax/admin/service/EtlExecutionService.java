@@ -73,6 +73,7 @@ public class EtlExecutionService
         execution.setStartedAt(LocalDateTime.now());
         execution.setSnapshotVersion(SNAPSHOT_VERSION);
         execution.setJobDigest(job == null ? null : sha256(job));
+        execution.setJobSnapshot(job);
         // The report arrives on a separate HTTP request with no authenticated identity. A per-attempt
         // token carried in addax's jobName is the only thing that proves the caller is the process
         // this execution launched.
@@ -116,6 +117,29 @@ public class EtlExecutionService
     {
         return executionRepo.findByTidOrderByStartedAtDescIdDesc(
             tid, PageRequest.of(Math.max(page, 0), Math.max(pageSize, 1)));
+    }
+
+    /**
+     * Exact job JSON of the most recent attempt, so the detail page can show what actually ran
+     * instead of a template that may have been generated for another period.
+     */
+    public Optional<String> latestJobSnapshot(long tid)
+    {
+        return executionRepo.findTop1ByTidOrderByStartedAtDescIdDesc(tid)
+            .map(EtlExecution::getJobSnapshot)
+            .filter(snapshot -> snapshot != null && !snapshot.isBlank());
+    }
+
+    /**
+     * Exact job JSON of one attempt, scoped to the table so an id from another table cannot be
+     * fetched by guessing. Callers still gate the endpoint on table operate permission.
+     */
+    public Optional<String> jobSnapshot(long tid, long executionId)
+    {
+        return executionRepo.findById(executionId)
+            .filter(execution -> execution.getTid() != null && execution.getTid() == tid)
+            .map(EtlExecution::getJobSnapshot)
+            .filter(snapshot -> snapshot != null && !snapshot.isBlank());
     }
 
     /**

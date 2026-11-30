@@ -13,10 +13,12 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.RefreshTiming;
+import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -47,6 +49,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -87,6 +90,7 @@ public class DorisTargetAdapter
 
     private final EtlTargetRepo etlTargetRepo;
     private final DictService dictService;
+    private final CalendarService calendarService;
     private final ColumnMappingService columnMappingService;
     private final SystemConfigService configService;
     private final ObjectMapper objectMapper;
@@ -538,7 +542,7 @@ public class DorisTargetAdapter
 
     @Override
     public TargetPreparationResult prepareBeforeRun(long taskId, Long executionId,
-        VwEtlTableWithSource table, LocalDate bizDate)
+        VwEtlTableWithSource table, RunDateContext context)
     {
         // External Doris tables own their partitions; dynamic partition handles the date dimension.
         return TargetPreparationResult.ok();
@@ -547,11 +551,17 @@ public class DorisTargetAdapter
     @Override
     public String buildWriterJob(VwEtlTableWithSource table)
     {
-        return buildWriterJobForDate(table, null);
+        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
     }
 
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
+    {
+        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
     {
         EtlTarget target = table == null || table.getTargetId() == null
             ? null
@@ -593,9 +603,7 @@ public class DorisTargetAdapter
         values.put("flushQueueLength", Integer.toString(settings.flushQueueLength()));
         values.put("loadProps", settings.loadProps().toString());
         values.put("column", writerColumns(table));
-        values.putAll(targetDate != null
-            ? configService.getBizDateValuesForDate(targetDate)
-            : configService.getBizDateValues());
+        values.putAll(configService.getDateValues(context, LocalDateTime.now()));
 
         return new StringSubstitutor(values).replace(template);
     }

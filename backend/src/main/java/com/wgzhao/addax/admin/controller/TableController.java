@@ -1,7 +1,6 @@
 package com.wgzhao.addax.admin.controller;
 
 import com.wgzhao.addax.admin.audit.AuditRecorder;
-import com.wgzhao.addax.admin.audit.AuditSanitizer;
 import com.wgzhao.addax.admin.common.SchemaManagementMode;
 import com.wgzhao.addax.admin.dto.BatchTableStatusDto;
 import com.wgzhao.addax.admin.dto.CollectionSchemaPreview;
@@ -102,7 +101,6 @@ public class TableController
     private final EtlTableChangeLogService changeLogService;
     private final EtlExecutionService executionService;
     private final AuditRecorder auditRecorder;
-    private final AuditSanitizer auditSanitizer;
 
     /**
      * 分页查询采集表。所有过滤条件都是可选的，条件之间是 AND 关系，互不覆盖。
@@ -286,6 +284,19 @@ public class TableController
     {
         authzService.requireTableRead(tableId);
         return ResponseEntity.ok(PageResponse.from(executionService.list(tableId, page, pageSize)));
+    }
+
+    /**
+     * 某次执行实际使用的 Addax JSON。执行列表只暴露 hasJobSnapshot，原文仍要求操作权限。
+     */
+    @GetMapping("/{tableId}/executions/{executionId}/job")
+    public ResponseEntity<String> getExecutionJob(@PathVariable long tableId,
+        @PathVariable long executionId)
+    {
+        authzService.requireTableOperate(tableId);
+        return executionService.jobSnapshot(tableId, executionId)
+            .map(ResponseEntity::ok)
+            .orElseGet(() -> ResponseEntity.status(404).body("No job snapshot for this execution"));
     }
 
     /**
@@ -639,48 +650,25 @@ public class TableController
     }
 
     /**
-     * 获取Addax Job模板
+     * 获取最近一次执行实际使用的 Addax Job；从未执行过时退回当前缓存的模板。
      *
      * @param tableId 采集表ID（路径参数）
-     * @return Addax Job模板内容
+     * @return Addax Job 内容
      */
     @GetMapping("/{tableId}/addax-job")
     public ResponseEntity<String> getAddaxJob(@PathVariable long tableId)
     {
         authzService.requireTableOperate(tableId);
-        // 具体实现略
-        String job = jobContentService.getJobContent(tableId);
+        // The job carries connection credentials, so this endpoint stays operate-gated even though
+        // the execution list it complements is readable by every role.
+        String job = executionService.latestJobSnapshot(tableId)
+            .orElseGet(() -> jobContentService.getJobContent(tableId));
         if (job == null || job.isEmpty()) {
             return ResponseEntity.badRequest().body("No job content found for the given table ID");
         }
         else {
             return ResponseEntity.ok(job);
         }
-    }
-
-    /**
-     * 更新模板，这里允许用户临时更新模板
-     * 比如临时修改某些参数进行测试或采集等
-     * @param tableId 采集表ID（路径参数）
-     * @param jobContent 作业内容（请求体）
-     * @return 更新结果提示
-     */
-    @PutMapping("/{tableId}/addax-job")
-    @Transactional
-    public ResponseEntity<String> updateAddaxJob(@PathVariable long tableId, @RequestBody String jobContent)
-    {
-        authzService.requireTableOperate(tableId);
-        String before = jobContentService.getJobContent(tableId);
-        jobContentService.updateJobContent(tableId, jobContent);
-        java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
-        metadata.put("beforeDigest", auditSanitizer.digest(before));
-        metadata.put("afterDigest", auditSanitizer.digest(jobContent));
-        metadata.put("beforeLength", before == null ? 0 : before.length());
-        metadata.put("afterLength", jobContent.length());
-        auditRecorder.success("TABLE_JOB_OVERRIDDEN", "COLLECTION_DEFINITION", "WARNING", "ETL_TABLE",
-            tableId, null, null, null,
-            metadata);
-        return ResponseEntity.ok("Job content updated successfully");
     }
 
     private String getCurrentUsername()

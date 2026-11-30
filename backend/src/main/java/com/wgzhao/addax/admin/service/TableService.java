@@ -92,14 +92,17 @@ public class TableService
      */
     public TaskResultDto refreshTableResources(EtlTable table)
     {
-        return refreshTableResourcesDetailed(table).result();
+        return refreshTableResourcesDetailed(table, LocalDateTime.now()).result();
     }
 
     /**
      * Same refresh, but keeps the failure kind so a whole-round summary can count
      * source outages separately from schema and job-template failures.
+     *
+     * <p>{@code clock} is pinned by the round: a table refreshed just before the switch and one
+     * refreshed just after must not be templated for two different business dates.</p>
      */
-    private TableRefreshOutcome refreshTableResourcesDetailed(EtlTable table)
+    private TableRefreshOutcome refreshTableResourcesDetailed(EtlTable table, LocalDateTime clock)
     {
         boolean columnsUpdated = false;
         if (table == null) {
@@ -120,11 +123,15 @@ public class TableService
                 "Table view not found for tid " + table.getId());
         }
 
+        RunDateContext context = calendarService.contextForTable(vwTable.getCalendar(),
+            clock.toLocalDate(), clock.toLocalTime());
+
         String sourceTable = vwTable.getSourceTable();
         if (sourceTable.contains("${")) {
             // 动态表名，进行替换
             log.info("Source table name {} contains dynamic variable, replace placeholder", sourceTable);
-            StringSubstitutor substitutor = new StringSubstitutor(configService.getBizDateValues());
+            StringSubstitutor substitutor = new StringSubstitutor(
+                configService.getDateValues(context, clock));
             sourceTable = substitutor.replace(sourceTable);
             vwTable.setSourceTable(sourceTable);
         }
@@ -172,7 +179,7 @@ public class TableService
                             .stage(FailureStage.TARGET_SCHEMA)
                             .errorClass("TargetContractViolation")
                             .detail(report.summary())
-                            .bizDate(configService.getBizDateAsDate()));
+                            .bizDate(context.effective()));
                     return fail(TableRefreshOutcome.FailureKind.TARGET_CONTRACT_BLOCKED,
                         "目标表契约校验失败: " + report.summary());
                 }
@@ -210,7 +217,7 @@ public class TableService
         stageStart = System.nanoTime();
         TaskResultDto result;
         try {
-            result = jobContentService.updateJob(vwTable);
+            result = jobContentService.updateJob(vwTable, context, clock);
         }
         catch (IncrementalPositionUnavailableException e) {
             // The stored template (if there is one) would read the whole table. Mark the table as
@@ -317,12 +324,14 @@ public class TableService
     {
         List<EtlTable> tables = etlTableRepo.findCanRefreshTables();
         RefreshRound round = new RefreshRound();
+        // One clock for the whole round: tables refreshed around the switch time must share a date.
+        LocalDateTime clock = LocalDateTime.now();
         // Targets may keep one connection per endpoint for the round: a HiveServer2 session warms
         // its metastore/partition cache on first use, so reusing it is the difference between a
         // ~10s and a ~1-2s MAX lookup for every incremental table.
         targetAdapterRegistry.beginRefreshRound();
         try {
-            refreshSources(tables, round);
+            refreshSources(tables, round, clock);
         }
         finally {
             targetAdapterRegistry.endRefreshRound();
@@ -330,7 +339,7 @@ public class TableService
         return finishRound(round, tables.size());
     }
 
-    private void refreshSources(List<EtlTable> tables, RefreshRound round)
+    private void refreshSources(List<EtlTable> tables, RefreshRound round, LocalDateTime clock)
     {
         for (Map.Entry<Integer, List<EtlTable>> source : groupBySource(tables).entrySet()) {
             List<EtlTable> group = source.getValue();
@@ -354,7 +363,7 @@ public class TableService
                     TableRefreshOutcome outcome;
                     RefreshTiming.begin();
                     try {
-                        outcome = refreshTableResourcesDetailed(table);
+                        outcome = refreshTableResourcesDetailed(table, clock);
                     }
                     finally {
                         round.recordTiming(table.getId(), RefreshTiming.snapshot());

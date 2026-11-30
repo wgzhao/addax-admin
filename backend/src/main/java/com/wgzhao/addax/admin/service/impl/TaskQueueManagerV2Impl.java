@@ -23,10 +23,12 @@ import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJobQueueService;
 import com.wgzhao.addax.admin.service.EtlExecutionService;
 import com.wgzhao.addax.admin.service.EtlJourService;
+import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.service.ExecutionManager;
 import com.wgzhao.addax.admin.service.FailureEvidence;
 import com.wgzhao.addax.admin.service.FailureRecorder;
 import com.wgzhao.addax.admin.service.JobContentService;
+import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.TableService;
 import com.wgzhao.addax.admin.service.TargetContractService;
@@ -1011,20 +1013,47 @@ public class TaskQueueManagerV2Impl
             return TaskResultDto.failure("Table view not found", 0);
         }
 
-        // For fillback tasks, overrideBizDate contains the target fillback date. The cached template
-        // was built for another business date (and its curr_* values are frozen), so it must be
-        // regenerated in-memory — even when the fillback date equals today's business date.
-        // Normal tasks use the cached template unless the queue row's date differs from the system one.
+        // The run belongs to the queue row's date. A synchronous/manual run without one follows the
+        // table's own calendar instead of a system-wide anchor, so a natural-day source and a
+        // trading-day source are never compared against the same date.
+        RunDateContext executionContext = overrideBizDate != null
+            ? calendarService.contextForRun(task.getSourceCalendar(), overrideBizDate)
+            : calendarService.contextForTable(task.getSourceCalendar());
+        LocalDate executionBizDate = executionContext.effective();
+
+        // Reuse the cached template only when it was rendered for exactly this date. A fillback always
+        // renders; a cache left over from a missed day-cut is regenerated (and the replacement is
+        // persisted) so a run never executes another period's partition path and frozen dates.
+        boolean cacheValid = !forceRegenerate && cachedTemplateMatches(taskId, executionBizDate);
         String job;
-        LocalDate systemBizDate = configService.getBizDateAsDate();
-        if (overrideBizDate != null && (forceRegenerate || !overrideBizDate.equals(systemBizDate))) {
-            log.info("Task {} using date {} (system biz_date={}, fillback={}), regenerating template",
-                taskId, overrideBizDate, systemBizDate, forceRegenerate);
-            job = jobContentService.getJobContentForDate(taskId, overrideBizDate);
-        } else {
+        if (cacheValid) {
             job = jobContentService.getJobContent(taskId);
+        } else {
+            log.info("Task {} rendering job for date {} (fillback={}, cacheValid={})",
+                taskId, executionBizDate, forceRegenerate, cacheValid);
+            try {
+                job = jobContentService.getJobContentForContext(taskId, executionContext,
+                    LocalDateTime.now(), !forceRegenerate);
+            }
+            catch (IncrementalPositionUnavailableException e) {
+                // No position to resume from: refuse to degrade the table into a full reload. The
+                // next refresh marks the table as waiting for an update; this run just reports the
+                // refusal with the template stage so it is not mistaken for a collect failure.
+                EtlExecution execution = executionService.start(
+                    tableView, null, executionBizDate, queueId, attemptNo);
+                executionService.finish(execution, false, e.getMessage());
+                failureRecorder.record(taskId, e.getMessage(), FailureEvidence.create()
+                    .execution(execution.getId())
+                    .queue(queueId)
+                    .stage(FailureStage.JOB_TEMPLATE)
+                    .errorClass("IncrementalPositionUnavailable")
+                    .attempt(attemptNo, maxAttempts)
+                    .finalAttempt(isFinalAttempt(attemptNo, maxAttempts))
+                    .runType(forceRegenerate ? "FILLBACK" : "NORMAL")
+                    .bizDate(executionBizDate));
+                return TaskResultDto.failure(e.getMessage(), 0);
+            }
         }
-        LocalDate executionBizDate = overrideBizDate != null ? overrideBizDate : systemBizDate;
         if (job == null || job.isEmpty()) {
             log.warn("Job template not generated, taskId={}", taskId);
             EtlExecution execution = executionService.start(
@@ -1043,7 +1072,8 @@ public class TaskQueueManagerV2Impl
         }
         // Guard for templates stored before dates were frozen: addax no longer resolves variables,
         // so anything still in the cached JSON must be resolved here or it runs literally.
-        String frozenJob = jobContentService.freezeDateVariables(job, executionBizDate, taskId);
+        String frozenJob = jobContentService.freezeDateVariables(job, executionContext,
+            LocalDateTime.now(), taskId);
         if (!frozenJob.equals(job)) {
             log.warn("Task {} job template still contained date variables; resolved them at dispatch. "
                 + "Refresh the table to persist the frozen values.", taskId);
@@ -1062,17 +1092,14 @@ public class TaskQueueManagerV2Impl
             throw new TargetContractViolationException(contractReport, execution.getId());
         }
         String partFormat = task.getPartFormat();
-        String bizDateStr = configService.getBizDate();
         DateTimeFormatter dtf = shortSdf;
         if (partFormat != null && !partFormat.isBlank() && !DEFAULT_PART_FORMAT.equals(partFormat)) {
             dtf = DateTimeFormatter.ofPattern(partFormat);
         }
-        if (overrideBizDate != null) {
-            bizDateStr = overrideBizDate.format(dtf);
-        }
+        String bizDateStr = executionBizDate.format(dtf);
         try {
             TargetPreparationResult preparation = targetAdapterRegistry.resolve(tableView)
-                .prepareBeforeRun(taskId, execution.getId(), tableView, executionBizDate);
+                .prepareBeforeRun(taskId, execution.getId(), tableView, executionContext);
             if (!preparation.success()) {
                 // One logical failure, one fact: the adapter returns the most specific stage and
                 // reason, and this is the only place that records it. Recording a generic PREPARE
@@ -1413,6 +1440,16 @@ public class TaskQueueManagerV2Impl
     private LocalDate businessDateOf(EtlTable table)
     {
         return calendarService.businessDate(table.getSourceCalendar());
+    }
+
+    /**
+     * A cached template is only reusable for the date it was rendered for. Legacy rows have no
+     * recorded date and therefore always take the regeneration path once, which is also what makes
+     * the upgrade safe: the first run after deploy cannot execute a template frozen for another period.
+     */
+    private boolean cachedTemplateMatches(long taskId, LocalDate date)
+    {
+        return date.equals(jobContentService.getGeneratedForDate(taskId));
     }
 
     @Override

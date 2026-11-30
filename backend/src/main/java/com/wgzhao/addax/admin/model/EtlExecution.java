@@ -96,6 +96,24 @@ public class EtlExecution
     private String jobDigest;
 
     /**
+     * Exact JSON handed to addax for this attempt. Ignored on the execution list: that list is
+     * readable by every authenticated role, while the job carries connection credentials. It is
+     * exposed only by the operate-gated job endpoint.
+     */
+    @JsonIgnore
+    @Column(name = "job_snapshot")
+    private String jobSnapshot;
+
+    /**
+     * Whether this attempt stored the exact job JSON. The list exposes only this flag; the JSON
+     * itself stays behind the operate-gated per-execution endpoint.
+     */
+    public boolean isHasJobSnapshot()
+    {
+        return jobSnapshot != null && !jobSnapshot.isBlank();
+    }
+
+    /**
      * One-time secret embedded in the addax {@code jobName} so a report can be tied to this attempt.
      * Never serialize it: the execution list is readable by every authenticated role.
      */
