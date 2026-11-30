@@ -12,7 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 采集流水服务类，负责采集任务流水的记录与状态管理
@@ -66,6 +68,31 @@ public class EtlJourService
         jour.setCmd(cmd);
         jour.setStartAt(LocalDateTime.now());
         return etlJourRepo.save(jour);
+    }
+
+    /**
+     * Fillback submissions record the batch id and the requested dates as structured data, so the
+     * fillback tab can list past submissions without depending on the human-readable cmd wording.
+     * Rows written before this overload only carry the cmd line; the history reader falls back to it.
+     */
+    @Transactional
+    public EtlJour addFillbackJour(long taskId, String cmd, String batchId, String submitter,
+        List<LocalDate> dates, int enqueued)
+    {
+        EtlJour jour = addJour(taskId, JourKind.FILLBACK, cmd);
+        if (jour.getContextSnapshot() instanceof ObjectNode snapshot) {
+            snapshot.put("fillback_batch_id", batchId);
+            snapshot.put("fillback_submitter", submitter);
+            snapshot.put("fillback_enqueued", enqueued);
+            if (dates != null && !dates.isEmpty()) {
+                snapshot.put("fillback_start_date", dates.getFirst().toString());
+                snapshot.put("fillback_end_date", dates.getLast().toString());
+                var dateArray = snapshot.putArray("fillback_dates");
+                dates.forEach(date -> dateArray.add(date.toString()));
+            }
+            etlJourRepo.save(jour);
+        }
+        return jour;
     }
 
     /**

@@ -2,6 +2,8 @@ package com.wgzhao.addax.admin.controller;
 
 import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.dto.ApiResponse;
+import com.wgzhao.addax.admin.dto.FillbackCollectedDto;
+import com.wgzhao.addax.admin.dto.FillbackHistoryDto;
 import com.wgzhao.addax.admin.dto.FillbackProgressDto;
 import com.wgzhao.addax.admin.dto.FillbackRequestDto;
 import com.wgzhao.addax.admin.dto.FillbackResultDto;
@@ -296,6 +298,40 @@ public class TaskController
                 "skipped", result.skipped()
             ));
         return ResponseEntity.ok(ApiResponse.success(result));
+    }
+
+    /**
+     * 补数日期查重：返回所选日期中已经有成功执行记录的那些日期。
+     * 补数不会因为历史成功而拒绝重复执行（重复执行是修复数据的正常手段），
+     * 该接口只用于让页面在提交前明确告知哪些日期会被再次执行。
+     *
+     * @param tid   采集表 ID
+     * @param dates 逗号分隔的 yyyy-MM-dd 日期
+     * @return 已有成功执行记录的日期及最近成功时间
+     */
+    @GetMapping("/{tid}/fillback/collected")
+    public ResponseEntity<ApiResponse<FillbackCollectedDto>> fillbackCollected(
+        @PathVariable long tid,
+        @RequestParam(name = "dates", required = false) String dates)
+    {
+        authzService.requireTableRead(tid);
+        return ResponseEntity.ok(ApiResponse.success(taskService.findCollectedDates(tid, dates)));
+    }
+
+    /**
+     * 补数记录：该表最近的补数提交（来源为采集流水，队列明细被每日清理后仍然可见）。
+     *
+     * @param tid   采集表 ID
+     * @param limit 最多返回的提交次数，默认 10
+     * @return 最近补数提交列表
+     */
+    @GetMapping("/{tid}/fillback/history")
+    public ResponseEntity<ApiResponse<FillbackHistoryDto>> fillbackHistory(
+        @PathVariable long tid,
+        @RequestParam(name = "limit", defaultValue = "10") int limit)
+    {
+        authzService.requireTableRead(tid);
+        return ResponseEntity.ok(ApiResponse.success(taskService.findFillbackHistory(tid, limit)));
     }
 
     /**
