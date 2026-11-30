@@ -116,7 +116,6 @@
   const router = useRouter();
   const authStore = useAuthStore();
 
-  const currentTab = ref(String(route.query.tab || 'info'));
   const detailRef = useTemplateRef<{ canLeave: () => boolean }>('detailRef');
 
   // Derived from the detail response below: callers such as the failure center deep-link here
@@ -132,24 +131,47 @@
     () => tableSid.value != null && authStore.canOperateSource(tableSid.value)
   );
 
+  // The operator tabs above only render once the detail response supplies the source id. Starting
+  // on one of their values would leave v-tabs without a matching item, and its mandatory fallback
+  // would switch the page to the first tab and lose the deep link, so the request is held until the
+  // role resolves.
+  const operatorTabValues = ['logs', 'job', 'fillback'];
+  const requestedTab = String(route.query.tab || 'info');
+  const pendingOperatorTab = ref(operatorTabValues.includes(requestedTab) ? requestedTab : null);
+  const currentTab = ref(pendingOperatorTab.value ? 'info' : requestedTab);
+
   // unplugin-vue-router 0.19 does not emit param types for custom route-block
   // paths, so the :tid param is absent from the generated RouteNamedMap
   const tid = String((route.params as Record<string, string>).tid);
 
-  watch(
-    () => route.query.tab,
-    newTab => {
-      currentTab.value = String(newTab || 'info');
-    }
-  );
-
-  watch(currentTab, val => {
-    // Keep URL in sync for deep linking without adding new history entries
+  // Keep URL in sync for deep linking without adding new history entries.
+  const syncTabUrl = (val: string) => {
     router.replace({
       path: `/table/detail/${tid}`,
       query: { ...route.query, tab: val },
     });
-  });
+  };
+
+  watch(
+    () => route.query.tab,
+    newTab => {
+      const next = String(newTab || 'info');
+      if (operatorTabValues.includes(next) && tableSid.value == null) {
+        pendingOperatorTab.value = next;
+        return;
+      }
+      if (operatorTabValues.includes(next) && !canOperateTable.value) {
+        pendingOperatorTab.value = null;
+        currentTab.value = 'info';
+        syncTabUrl('info');
+        return;
+      }
+      pendingOperatorTab.value = null;
+      currentTab.value = next;
+    }
+  );
+
+  watch(currentTab, syncTabUrl);
 
   // A deep link may point at a tab the current role cannot see; move it to the info tab once the
   // role is known. Waiting for roleLoaded avoids overriding an admin's link with the guest default.
@@ -158,12 +180,21 @@
   watch(
     () => [authStore.roleLoaded, tableSid.value, canOperateTable.value] as const,
     ([loaded, sid, canOperate]) => {
-      if (
-        loaded &&
-        sid != null &&
-        !canOperate &&
-        ['logs', 'job', 'fillback'].includes(currentTab.value)
-      ) {
+      if (!loaded || sid == null) return;
+      if (canOperate) {
+        if (pendingOperatorTab.value) {
+          currentTab.value = pendingOperatorTab.value;
+          pendingOperatorTab.value = null;
+        }
+        return;
+      }
+      if (pendingOperatorTab.value) {
+        pendingOperatorTab.value = null;
+        currentTab.value = 'info';
+        syncTabUrl('info');
+        return;
+      }
+      if (operatorTabValues.includes(currentTab.value)) {
         currentTab.value = 'info';
       }
     },
@@ -176,6 +207,8 @@
     // Tabs render lazily, so a deep link to another tab leaves the info editor unmounted; an
     // unmounted editor holds no unsaved edits and must not block the switch.
     if (detailRef.value && !detailRef.value.canLeave()) return;
+    // A real navigation wins over a deep link whose permissions were still resolving.
+    pendingOperatorTab.value = null;
     currentTab.value = target;
   };
 

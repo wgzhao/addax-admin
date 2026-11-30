@@ -21,6 +21,7 @@ const token = [
 
 const table: MockTable = {
   id: 101,
+  sid: 1,
   name: '客户关系中心',
   sourceDb: 'crm_prod',
   sourceTable: 'customer_profile_with_a_long_descriptive_table_name',
@@ -107,6 +108,9 @@ async function mockApi(
     failDetail?: boolean;
     onSave?: (payload: Record<string, unknown>) => void;
     onJobSave?: (payload: string) => void;
+    onRefresh?: () => void;
+    onJobFetch?: () => void;
+    me?: Record<string, unknown>;
   } = {}
 ) {
   const detail = options.detail ?? table;
@@ -146,7 +150,18 @@ async function mockApi(
       return;
     }
 
+    if (pathname === '/api/v1/tables/101/actions/refresh' && method === 'POST') {
+      options.onRefresh?.();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, message: 'refreshed' }),
+      });
+      return;
+    }
+
     if (pathname === '/api/v1/tables/101/addax-job' && method === 'GET') {
+      options.onJobFetch?.();
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -170,7 +185,7 @@ async function mockApi(
     if (pathname === '/api/v1/targets') {
       body = targets;
     } else if (pathname === '/api/v1/users/me') {
-      body = { username: 'admin', enabled: true, authorities: ['ROLE_ADMIN'] };
+      body = options.me ?? { username: 'admin', enabled: true, authorities: ['ROLE_ADMIN'] };
     }
     await route.fulfill({
       status: 200,
@@ -247,6 +262,31 @@ test('basic detail starts read-only and validates before an explicit save', asyn
       2
     )
   );
+});
+
+test('viewer deep link to an operator tab falls back to info', async ({ page }) => {
+  await mockSession(page);
+  const jobFetches: string[] = [];
+  await mockApi(page, {
+    me: {
+      username: 'viewer',
+      enabled: true,
+      authorities: ['ROLE_USER'],
+      grants: [{ sourceId: 1, accessLevel: 'VIEW' }],
+    },
+    onJobFetch: () => jobFetches.push('job'),
+  });
+  await page.goto('/table/detail/101?tab=job');
+
+  await expect(page.getByRole('heading', { name: '执行配置' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('tab', { name: '采集任务配置' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '基本详情' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('info');
+  // The forbidden tab must not even mount its component and fetch the job content.
+  expect(jobFetches).toHaveLength(0);
 });
 
 test('retired table is read-only end to end', async ({ page }) => {
