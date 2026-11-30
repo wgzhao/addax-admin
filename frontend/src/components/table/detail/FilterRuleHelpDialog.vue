@@ -266,6 +266,20 @@
 
     <section class="notes-section">
       <div class="section-heading">
+        <h3>生效方式</h3>
+      </div>
+      <ul class="notes-list">
+        <li>
+          <v-icon size="16">mdi-refresh</v-icon>
+          <span>
+            修改过滤规则保存后，任务内容不会立即更新；需在采集表列表点击「更新表结构」或在下次切日刷新后生效。
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="notes-section">
+      <div class="section-heading">
         <h3>补数注意</h3>
       </div>
       <ul class="notes-list">
