@@ -40,11 +40,7 @@
         </v-alert>
       </div>
 
-      <div v-else-if="jobContent" class="code-shell">
-        <div class="code-shell__body">
-          <pre><code class="language-json hljs" v-html="highlightedCode"></code></pre>
-        </div>
-      </div>
+      <JsonCode v-else-if="jobContent" :content="displayText" />
 
       <div v-else class="panel-state">
         <v-icon size="48" class="panel-state__icon">mdi-file-document-outline</v-icon>
@@ -57,13 +53,11 @@
 
 <script setup lang="ts">
   import { ref, onMounted, computed } from 'vue';
-  import hljs from 'highlight.js/lib/core';
-  import json from 'highlight.js/lib/languages/json';
   import tableService from '@/service/table-service';
   import { useRoute } from 'vue-router';
   import { useNotifier } from '@/stores/notifier';
-
-  hljs.registerLanguage('json', json);
+  import JsonCode from '@/components/common/JsonCode.vue';
+  import { toJsonText } from '@/utils/json-plugin';
 
   const props = defineProps<{
     retiredAt?: string | null;
@@ -76,29 +70,12 @@
   // cast: unplugin-vue-router does not type custom route-block path params
   const tid = Number((route.params as Record<string, string>).tid);
 
-  const jobContent = ref('');
+  const jobContent = ref<unknown>('');
   const loading = ref(false);
   const error = ref('');
   const isRetired = computed(() => Boolean(props.retiredAt));
 
-  const displayText = computed(() => {
-    if (!jobContent.value) return '';
-    if (typeof jobContent.value === 'object') {
-      return JSON.stringify(jobContent.value, null, 2);
-    }
-
-    const raw = String(jobContent.value);
-    try {
-      return JSON.stringify(JSON.parse(raw), null, 2);
-    } catch {
-      return raw;
-    }
-  });
-
-  const highlightedCode = computed(() => {
-    if (!displayText.value) return '';
-    return hljs.highlight(displayText.value, { language: 'json' }).value;
-  });
+  const displayText = computed(() => toJsonText(jobContent.value));
 
   async function copyToClipboard() {
     try {
@@ -172,37 +149,6 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .code-shell {
-    border-radius: 18px;
-    border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-    background:
-      linear-gradient(180deg, rgba(var(--v-theme-primary), 0.035), transparent 84%),
-      rgb(var(--v-theme-surface));
-    overflow: hidden;
-  }
-
-  .code-shell__body {
-    padding: 16px;
-    /* Why: the token palette in overrides.scss flips with the theme, so the
-       code surface must follow the theme too instead of a fixed dark block */
-    background: rgb(var(--v-theme-surface-variant));
-  }
-
-  .code-shell__body pre {
-    margin: 0;
-    overflow: auto;
-    font-family:
-      'SF Mono', 'Monaco', 'Inconsolata', 'Roboto Mono', 'Consolas', 'Courier New', monospace;
-    font-size: 13px;
-    line-height: 1.72;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .code-shell__body code {
-    font-family: inherit;
   }
 
   .panel-state {

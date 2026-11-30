@@ -51,7 +51,11 @@
               >
                 查看
               </v-btn>
-              <span v-else class="text-caption text-medium-emphasis" title="部署前执行或生成阶段失败">
+              <span
+                v-else
+                class="text-caption text-medium-emphasis"
+                title="部署前执行或生成阶段失败"
+              >
                 -
               </span>
             </td>
@@ -71,28 +75,44 @@
       </div>
     </v-card-text>
 
-    <v-dialog v-model="jobDialog" max-width="900">
+    <v-dialog v-model="jobDialog" class="ds-dialog-overlay" max-width="960">
       <v-card>
-        <v-card-title class="d-flex align-center">
-          <span>执行 #{{ jobExecutionId }} 的任务 JSON</span>
+        <div class="ds-dialog-head">
+          <span class="ds-dialog-icon"><v-icon size="20">mdi-code-json</v-icon></span>
+          <div class="ds-dialog-heading">
+            <h2 class="ds-dialog-title">执行 #{{ jobExecutionId }} 的任务 JSON</h2>
+            <p class="ds-dialog-subtitle">该次采集实际提交给 Addax 的作业内容，只读。</p>
+          </div>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            aria-label="关闭"
+            @click="jobDialog = false"
+          />
+        </div>
+        <v-divider />
+        <v-card-text class="ds-dialog-body">
+          <div v-if="jobLoading" class="d-flex justify-center py-6">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <v-alert v-else-if="jobError" type="error" variant="tonal">{{ jobError }}</v-alert>
+          <JsonCode v-else-if="jobText" :content="jobText" max-height="62vh" />
+        </v-card-text>
+        <v-card-actions class="ds-dialog-actions">
+          <span class="ds-dialog-actions__hint">只读快照，内容不可修改</span>
           <v-spacer />
           <v-btn
-            variant="text"
+            size="small"
+            variant="tonal"
             prepend-icon="mdi-content-copy"
             :disabled="!jobText"
             @click="copyJob"
           >
             复制
           </v-btn>
-          <v-btn variant="text" icon="mdi-close" aria-label="关闭" @click="jobDialog = false" />
-        </v-card-title>
-        <v-card-text>
-          <div v-if="jobLoading" class="d-flex justify-center py-6">
-            <v-progress-circular indeterminate color="primary" />
-          </div>
-          <v-alert v-else-if="jobError" type="error" variant="tonal">{{ jobError }}</v-alert>
-          <pre v-else class="job-json">{{ jobText }}</pre>
-        </v-card-text>
+          <v-btn size="small" variant="text" @click="jobDialog = false">关闭</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </v-card>
@@ -104,6 +124,8 @@
   import tableService from '@/service/table-service';
   import type { EtlExecution } from '@/types/database';
   import { useNotifier } from '@/stores/notifier';
+  import JsonCode from '@/components/common/JsonCode.vue';
+  import { toJsonText } from '@/utils/json-plugin';
 
   const { notify } = useNotifier();
   const route = useRoute();
@@ -126,7 +148,8 @@
   const jobDialog = ref(false);
   const jobLoading = ref(false);
   const jobError = ref('');
-  const jobText = ref('');
+  // The API client parses JSON responses, so the snapshot may arrive as text or an object.
+  const jobText = ref<unknown>('');
   const jobExecutionId = ref<number | null>(null);
 
   async function openJob(item: EtlExecution) {
@@ -146,7 +169,7 @@
 
   async function copyJob() {
     try {
-      await navigator.clipboard.writeText(jobText.value);
+      await navigator.clipboard.writeText(toJsonText(jobText.value));
       notify('任务 JSON 已复制', 'success', 2000, undefined, 'mdi-check');
     } catch {
       notify('复制失败，请手动复制', 'error', 3000, undefined, 'mdi-alert');
@@ -182,16 +205,5 @@
 
   .font-monospace {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-
-  .job-json {
-    margin: 0;
-    max-height: 60vh;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.6;
   }
 </style>
