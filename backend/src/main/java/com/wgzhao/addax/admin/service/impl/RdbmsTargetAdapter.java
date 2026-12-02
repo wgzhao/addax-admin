@@ -13,10 +13,12 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.RefreshTiming;
+import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -41,6 +43,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,6 +69,7 @@ public class RdbmsTargetAdapter
 
     private final EtlTargetRepo etlTargetRepo;
     private final DictService dictService;
+    private final CalendarService calendarService;
     private final ColumnMappingService columnMappingService;
     private final SystemConfigService configService;
     private final ObjectMapper objectMapper;
@@ -390,7 +394,7 @@ public class RdbmsTargetAdapter
 
     @Override
     public TargetPreparationResult prepareBeforeRun(long taskId, Long executionId,
-        VwEtlTableWithSource table, LocalDate bizDate)
+        VwEtlTableWithSource table, RunDateContext context)
     {
         return TargetPreparationResult.ok();
     }
@@ -398,16 +402,30 @@ public class RdbmsTargetAdapter
     @Override
     public String buildWriterJob(VwEtlTableWithSource table)
     {
-        return buildWriterJobForDate(table, null);
+        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
     }
 
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
     {
-        return fillRdbmsWriterJob(table, targetDate);
+        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
     }
 
-    private String fillRdbmsWriterJob(VwEtlTableWithSource table, LocalDate targetDate)
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
+    {
+        return buildWriterJobForDate(table, context, LocalDateTime.now());
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
+        return fillRdbmsWriterJob(table, context, clock);
+    }
+
+    private String fillRdbmsWriterJob(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
     {
         String template = resolveWriterTemplate(table);
         Map<String, String> values = new HashMap<>();
@@ -437,9 +455,7 @@ public class RdbmsTargetAdapter
         values.put("targetTable", table.getTargetTable());
         values.put("writeMode", resolveWriteMode(table.getWriteMode(), dbType, table.getId()));
         values.put("column", getRdbmsWriteColumns(table, dbType));
-        values.putAll(targetDate != null
-            ? configService.getBizDateValuesForDate(targetDate)
-            : configService.getBizDateValues());
+        values.putAll(configService.getDateValues(context, clock));
         fillConnectionPlaceholders(values, table);
 
         return new StringSubstitutor(values).replace(template);

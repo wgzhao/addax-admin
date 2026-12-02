@@ -206,12 +206,12 @@ public class TargetContractService
         List<TargetOptions.HdfsPartitionBinding> bindings = TargetOptions.hdfsPartitionBindings(table.getTargetOptions());
         Set<String> actual = target.partitions().stream().map(p -> key(p.name())).collect(Collectors.toSet());
         Set<String> configured = bindings.stream().map(p -> key(p.name())).collect(Collectors.toSet());
-        long bizDates = bindings.stream().filter(b -> "BIZ_DATE".equalsIgnoreCase(b.valueType())).count();
+        long bizDates = bindings.stream().filter(b -> isDateValueType(b.valueType())).count();
         if (bizDates > 1)
         {
             findings.add(TargetContractReport.Finding.error(
                 "MULTIPLE_BIZ_DATE_PARTITIONS", null, "<=1", String.valueOf(bizDates),
-                "最多只能有一个分区键承载业务日期"));
+                "最多只能有一个分区键承载日期"));
         }
         if (!actual.equals(configured))
         {
@@ -219,6 +219,14 @@ public class TargetContractService
                 "PARTITION_KEYS_MISMATCH", null, String.join(",", configured), String.join(",", actual),
                 "分区键配置与目标表不一致"));
         }
+    }
+
+    private static boolean isDateValueType(String valueType)
+    {
+        return "BIZ_DATE".equalsIgnoreCase(valueType)
+            || "NATURAL_DATE".equalsIgnoreCase(valueType)
+            || "WORK_DATE".equalsIgnoreCase(valueType)
+            || "TRADE_DATE".equalsIgnoreCase(valueType);
     }
 
     private void checkHiveColumnOrder(List<ColumnMappingService.ResolvedColumnMapping> mappings,

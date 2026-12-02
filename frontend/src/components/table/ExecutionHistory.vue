@@ -19,6 +19,7 @@
             <th>状态</th>
             <th>开始时间</th>
             <th>作业摘要</th>
+            <th>任务 JSON</th>
           </tr>
         </thead>
         <tbody>
@@ -40,6 +41,24 @@
             <td class="text-caption font-monospace" :title="item.jobDigest || ''">
               {{ shortDigest(item.jobDigest) }}
             </td>
+            <td class="text-no-wrap">
+              <v-btn
+                v-if="item.hasJobSnapshot"
+                size="x-small"
+                variant="tonal"
+                prepend-icon="mdi-code-json"
+                @click="openJob(item)"
+              >
+                查看
+              </v-btn>
+              <span
+                v-else
+                class="text-caption text-medium-emphasis"
+                title="部署前执行或生成阶段失败"
+              >
+                -
+              </span>
+            </td>
           </tr>
         </tbody>
       </v-table>
@@ -55,6 +74,47 @@
         />
       </div>
     </v-card-text>
+
+    <v-dialog v-model="jobDialog" class="ds-dialog-overlay" max-width="960">
+      <v-card>
+        <div class="ds-dialog-head">
+          <span class="ds-dialog-icon"><v-icon size="20">mdi-code-json</v-icon></span>
+          <div class="ds-dialog-heading">
+            <h2 class="ds-dialog-title">执行 #{{ jobExecutionId }} 的任务 JSON</h2>
+            <p class="ds-dialog-subtitle">该次采集实际提交给 Addax 的作业内容，只读。</p>
+          </div>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            aria-label="关闭"
+            @click="jobDialog = false"
+          />
+        </div>
+        <v-divider />
+        <v-card-text class="ds-dialog-body">
+          <div v-if="jobLoading" class="d-flex justify-center py-6">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <v-alert v-else-if="jobError" type="error" variant="tonal">{{ jobError }}</v-alert>
+          <JsonCode v-else-if="jobText" :content="jobText" max-height="62vh" />
+        </v-card-text>
+        <v-card-actions class="ds-dialog-actions">
+          <span class="ds-dialog-actions__hint">只读快照，内容不可修改</span>
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="tonal"
+            prepend-icon="mdi-content-copy"
+            :disabled="!jobText"
+            @click="copyJob"
+          >
+            复制
+          </v-btn>
+          <v-btn size="small" variant="text" @click="jobDialog = false">关闭</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-card>
 </template>
 
@@ -63,7 +123,11 @@
   import { useRoute } from 'vue-router';
   import tableService from '@/service/table-service';
   import type { EtlExecution } from '@/types/database';
+  import { useNotifier } from '@/stores/notifier';
+  import JsonCode from '@/components/common/JsonCode.vue';
+  import { toJsonText } from '@/utils/json-plugin';
 
+  const { notify } = useNotifier();
   const route = useRoute();
   const tid = computed(() => Number((route.params as Record<string, string>).tid));
   const items = ref<EtlExecution[]>([]);
@@ -80,6 +144,37 @@
     ({ running: '执行中', succeeded: '成功', failed: '失败' })[status] || status;
   const statusColor = (status: string) =>
     status === 'succeeded' ? 'success' : status === 'failed' ? 'error' : 'info';
+
+  const jobDialog = ref(false);
+  const jobLoading = ref(false);
+  const jobError = ref('');
+  // The API client parses JSON responses, so the snapshot may arrive as text or an object.
+  const jobText = ref<unknown>('');
+  const jobExecutionId = ref<number | null>(null);
+
+  async function openJob(item: EtlExecution) {
+    jobExecutionId.value = item.id;
+    jobDialog.value = true;
+    jobLoading.value = true;
+    jobError.value = '';
+    jobText.value = '';
+    try {
+      jobText.value = await tableService.fetchExecutionJob(tid.value, item.id);
+    } catch (e) {
+      jobError.value = `加载任务 JSON 失败：${(e as Error)?.message || String(e)}`;
+    } finally {
+      jobLoading.value = false;
+    }
+  }
+
+  async function copyJob() {
+    try {
+      await navigator.clipboard.writeText(toJsonText(jobText.value));
+      notify('任务 JSON 已复制', 'success', 2000, undefined, 'mdi-check');
+    } catch {
+      notify('复制失败，请手动复制', 'error', 3000, undefined, 'mdi-alert');
+    }
+  }
 
   async function load() {
     if (!tid.value) return;

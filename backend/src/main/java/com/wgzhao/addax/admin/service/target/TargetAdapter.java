@@ -4,8 +4,10 @@ import com.wgzhao.addax.admin.common.TargetFamily;
 import com.wgzhao.addax.admin.dto.TargetTableMetadata;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
+import com.wgzhao.addax.admin.service.RunDateContext;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * 目标端能力适配器。
@@ -92,7 +94,7 @@ public interface TargetAdapter
      * @param executionId 当前执行 ID，用于把准备阶段的流水和失败事实关联到同一次执行
      */
     TargetPreparationResult prepareBeforeRun(long taskId, Long executionId,
-        VwEtlTableWithSource table, LocalDate bizDate);
+        VwEtlTableWithSource table, RunDateContext context);
 
     /**
      * 生成目标端 writer 模板片段。
@@ -111,5 +113,25 @@ public interface TargetAdapter
     default String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
     {
         return buildWriterJob(table);
+    }
+
+    /**
+     * Generate the writer fragment for a full run context. Adapters that resolve explicit
+     * cross-calendar partition bindings override this; the default keeps the date-only contract.
+     */
+    default String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
+    {
+        return buildWriterJobForDate(table, context.effective());
+    }
+
+    /**
+     * Same as {@link #buildWriterJobForDate(VwEtlTableWithSource, RunDateContext)} with the
+     * generation clock pinned by the caller. A refresh round passes one clock for every table, so
+     * {@code curr_*} values in the reader and writer cannot disagree within the round.
+     */
+    default String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
+    {
+        return buildWriterJobForDate(table, context);
     }
 }

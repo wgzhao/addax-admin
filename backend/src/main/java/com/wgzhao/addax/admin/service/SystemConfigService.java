@@ -313,27 +313,66 @@ public class SystemConfigService
      */
     public Map<String, String> getBizDateValuesForDate(LocalDate targetDate)
     {
+        return getDateValuesForDate(targetDate, LocalDateTime.now());
+    }
+
+    /**
+     * {@code biz_*} and {@code curr_*} for an explicit generation clock. A day-cut refresh round
+     * pins one clock so every table it touches freezes the same instant.
+     */
+    public Map<String, String> getDateValuesForDate(LocalDate targetDate, LocalDateTime clock)
+    {
         Map<String, String> values = new HashMap<>();
-        values.put("biz_date_short", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")));
-        values.put("biz_date_dash", targetDate.format(DateTimeFormatter.ISO_LOCAL_DATE));
+        values.putAll(dateFamily("biz", targetDate, clock));
+        values.putAll(clockFamily(clock));
+        return values;
+    }
 
-        values.put("biz_year", String.valueOf(targetDate.getYear()));
-        values.put("biz_month", String.format("%02d", targetDate.getMonthValue()));
-        values.put("biz_short_month", String.format("%d", targetDate.getMonthValue()));
-        values.put("biz_day", String.format("%02d", targetDate.getDayOfMonth()));
-        values.put("biz_short_day", String.format("%d", targetDate.getDayOfMonth()));
-        values.put("biz_ym", targetDate.format(DateTimeFormatter.ofPattern("yyyyMM")));
-        values.put("biz_short_ym", targetDate.format(DateTimeFormatter.ofPattern("yyyyM")));
+    /**
+     * Every date family for a run context. {@code biz_*} follows the run's effective date, so
+     * existing templates keep working unchanged; the explicit calendars are escapes for templates
+     * and partition bindings that deliberately cross calendars.
+     */
+    public Map<String, String> getDateValues(RunDateContext context, LocalDateTime clock)
+    {
+        Map<String, String> values = new HashMap<>();
+        values.putAll(dateFamily("biz", context.effective(), clock));
+        values.putAll(dateFamily("nature", context.natural(), clock));
+        values.putAll(dateFamily("work", context.work(), clock));
+        values.putAll(dateFamily("trade", context.trade(), clock));
+        values.putAll(clockFamily(clock));
+        return values;
+    }
 
-        LocalDateTime dt = targetDate.atTime(LocalTime.now());
-        values.put("biz_datetime_short", dt.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
-        values.put("biz_datetime_dash", dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        values.put("biz_datetime_0_dash", dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd 00:00:00")));
-        values.put("biz_datetime_0_short", dt.format(DateTimeFormatter.ofPattern("yyyyMMdd000000")));
+    private Map<String, String> dateFamily(String prefix, LocalDate targetDate, LocalDateTime clock)
+    {
+        Map<String, String> values = new HashMap<>();
+        values.put(prefix + "_date_short", targetDate.format(DateTimeFormatter.ofPattern("yyyyMMdd")));
+        values.put(prefix + "_date_dash", targetDate.format(DateTimeFormatter.ISO_LOCAL_DATE));
 
-        // Generation clock, not the target date. These values are frozen into the job JSON by
-        // JobContentService, so they record when the task content was generated.
-        LocalDateTime now = LocalDateTime.now();
+        values.put(prefix + "_year", String.valueOf(targetDate.getYear()));
+        values.put(prefix + "_month", String.format("%02d", targetDate.getMonthValue()));
+        values.put(prefix + "_short_month", String.format("%d", targetDate.getMonthValue()));
+        values.put(prefix + "_day", String.format("%02d", targetDate.getDayOfMonth()));
+        values.put(prefix + "_short_day", String.format("%d", targetDate.getDayOfMonth()));
+        values.put(prefix + "_ym", targetDate.format(DateTimeFormatter.ofPattern("yyyyMM")));
+        values.put(prefix + "_short_ym", targetDate.format(DateTimeFormatter.ofPattern("yyyyM")));
+
+        LocalDateTime dt = targetDate.atTime(clock.toLocalTime());
+        values.put(prefix + "_datetime_short", dt.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));
+        values.put(prefix + "_datetime_dash", dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        values.put(prefix + "_datetime_0_dash", dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd 00:00:00")));
+        values.put(prefix + "_datetime_0_short", dt.format(DateTimeFormatter.ofPattern("yyyyMMdd000000")));
+        return values;
+    }
+
+    /**
+     * Generation clock, not the target date. These values are frozen into the job JSON, so they
+     * record when the task content was generated.
+     */
+    private Map<String, String> clockFamily(LocalDateTime now)
+    {
+        Map<String, String> values = new HashMap<>();
         values.put("curr_date_short", now.format(DateTimeFormatter.ofPattern("yyyyMMdd")));
         values.put("curr_date_dash", now.format(DateTimeFormatter.ISO_LOCAL_DATE));
         values.put("curr_datetime_short", now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")));

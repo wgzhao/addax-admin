@@ -7,20 +7,20 @@ import com.wgzhao.addax.admin.common.JourKind;
 import com.wgzhao.addax.admin.common.TableStatus;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.event.SourceUpdatedEvent;
-import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.model.EtlJob;
 import com.wgzhao.addax.admin.model.EtlJour;
-import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlJobRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -50,7 +50,8 @@ public class JobContentService
 {
 
     /** Date placeholders left after generation, used to surface unknown/misspelled variables. */
-    private static final Pattern DATE_VARIABLE_PATTERN = Pattern.compile("\\$\\{((?:biz|curr)_\\w+)}");
+    private static final Pattern DATE_VARIABLE_PATTERN =
+        Pattern.compile("\\$\\{((?:biz|curr|nature|work|trade)_\\w+)}");
 
     private final EtlJobRepo jobRepo;
     private final EtlTableRepo tableRepo;
@@ -78,6 +79,19 @@ public class JobContentService
     }
 
     /**
+     * Whether the cached template is reusable for this run: it must have been rendered for the
+     * same business date and the same collection calendar. A calendar change keeps the date but
+     * changes the explicit nature/work/trade values, so the date alone is not enough.
+     */
+    public boolean isCacheValid(long tid, LocalDate date, String calendar)
+    {
+        return jobRepo.findById(tid)
+            .map(job -> date.equals(job.getGeneratedForDate())
+                && Objects.equals(calendar, job.getGeneratedCalendar()))
+            .orElse(false);
+    }
+
+    /**
      * Generate addax job JSON for a specific date, used by fillback.
      * Unlike {@link #getJobContent(long)} which returns a pre-generated template,
      * this method regenerates the template in-memory using the target date
@@ -96,21 +110,61 @@ public class JobContentService
             log.warn("Table view not found for fillback template generation, tid={}", tid);
             return null;
         }
+        RunDateContext context = calendarService.contextForRun(etlTable.getCalendar(), targetDate);
+        return buildJob(etlTable, context, LocalDateTime.now(), targetDate, false);
+    }
 
-        Map<String, String> dateValues = configService.getBizDateValuesForDate(targetDate);
-        // For incremental tables, use the target date's previous business day as the "last etl date".
-        // Walking back one calendar day would pick a rest day for workday/trading-day sources, so the
-        // window would open earlier than the data that actually exists.
-        LocalDate fillbackLastEtlDate = calendarService.previousBusinessDay(etlTable.getCalendar(), targetDate);
+    /**
+     * Render a job for an explicit run context. A normal regeneration passes {@code persist=true} so
+     * the cache records the date it was built for; a fillback passes {@code false} so a historical
+     * run can never overwrite the template for the current period.
+     */
+    public String getJobContentForContext(long tid, RunDateContext context, LocalDateTime clock, boolean persist)
+    {
+        VwEtlTableWithSource etlTable = vwEtlTableWithSourceRepo.findById(tid).orElse(null);
+        if (etlTable == null) {
+            log.warn("Table view not found for template generation, tid={}", tid);
+            return null;
+        }
+        return buildJob(etlTable, context, clock, persist ? null : context.effective(), persist);
+    }
+
+    private String buildJob(VwEtlTableWithSource etlTable, RunDateContext context, LocalDateTime clock,
+        LocalDate fillbackDate, boolean persist)
+    {
+        Map<String, String> dateValues = configService.getDateValues(context, clock);
+        // For fillback, use the previous business day of the requested date as the last position the
+        // source can already hold. It also skips the strict target MAX lookup: a historical date may
+        // legitimately have no target data yet.
+        LocalDate overrideLastEtlDate = fillbackDate == null ? null
+            : calendarService.previousBusinessDay(etlTable.getCalendar(), fillbackDate);
 
         Map<String, String> values = new HashMap<>();
-        values.put("reader", buildReaderJob(etlTable, dateValues, fillbackLastEtlDate));
-        values.put("writer", targetAdapterRegistry.resolve(etlTable).buildWriterJobForDate(etlTable, targetDate));
+        values.put("reader", buildReaderJob(etlTable, dateValues, overrideLastEtlDate));
+        values.put("writer", targetAdapterRegistry.resolve(etlTable)
+            .buildWriterJobForDate(etlTable, context, clock));
 
         String jobTemplate = resolveJobTemplate(etlTable);
-        StringSubstitutor substitutor = new StringSubstitutor(values);
-        String job = mergePluginConfigIntoJob(substitutor.replace(jobTemplate), etlTable);
-        return substituteDateVariables(job, dateValues, tid);
+        String job = new StringSubstitutor(values).replace(jobTemplate);
+        job = mergePluginConfigIntoJob(job, etlTable);
+        job = substituteDateVariables(job, dateValues, etlTable.getId());
+        if (persist) {
+            saveJob(etlTable.getId(), etlTable.getCalendar(), job, context.effective());
+        }
+        return job;
+    }
+
+    private void saveJob(long tid, String calendar, String job, LocalDate generatedForDate)
+    {
+        EtlJob etlJob = jobRepo.findById(tid).orElseGet(() -> {
+            EtlJob created = new EtlJob();
+            created.setTid(tid);
+            return created;
+        });
+        etlJob.setJob(job);
+        etlJob.setGeneratedForDate(generatedForDate);
+        etlJob.setGeneratedCalendar(calendar);
+        jobRepo.save(etlJob);
     }
 
     /**
@@ -126,21 +180,22 @@ public class JobContentService
         if (etlTable == null) {
             return TaskResultDto.failure("没有指定采集任务", 0);
         }
+        return updateJob(etlTable, calendarService.contextForTable(etlTable.getCalendar()), LocalDateTime.now());
+    }
+
+    /**
+     * Generate and persist the template for an explicit context. A refresh round pins one clock so
+     * tables refreshed around the switch time cannot be stamped with two different dates.
+     */
+    public TaskResultDto updateJob(VwEtlTableWithSource etlTable, RunDateContext context, LocalDateTime clock)
+    {
+        if (etlTable == null) {
+            return TaskResultDto.failure("没有指定采集任务", 0);
+        }
         log.info("准备更新表 {}.{}({}) 的采集任务模板", etlTable.getTargetDb(), etlTable.getTargetTable(), etlTable.getId());
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.ADDAX_JOB, null);
         try {
-            Map<String, String> dateValues = configService.getBizDateValues();
-            Map<String, String> values = new HashMap<>();
-            values.put("reader", buildReaderJob(etlTable, dateValues, null));
-            values.put("writer", targetAdapterRegistry.resolve(etlTable).buildWriterJob(etlTable));
-
-            String jobTemplate = resolveJobTemplate(etlTable);
-            StringSubstitutor substitutor = new StringSubstitutor(values);
-            String job = mergePluginConfigIntoJob(substitutor.replace(jobTemplate), etlTable);
-            job = substituteDateVariables(job, dateValues, etlTable.getId());
-
-            EtlJob etlJob = new EtlJob(etlTable.getId(), job);
-            jobRepo.save(etlJob);
+            buildJob(etlTable, context, clock, null, true);
             jourService.successJour(etlJour);
             log.info("表 {}.{} 更新完成", etlTable.getTargetDb(), etlTable.getTargetTable());
             return TaskResultDto.success("更新采集任务模板成功", 0);
@@ -246,13 +301,14 @@ public class JobContentService
      * run. Jobs generated by the current build contain no placeholders, so this is a no-op.
      *
      * @param job     job JSON about to be executed
-     * @param bizDate business date of the execution
+     * @param context run date context of the execution
+     * @param clock   generation clock used for {@code curr_*} values
      * @param tid     table id, for the warning
      * @return job with every date variable resolved
      */
-    public String freezeDateVariables(String job, LocalDate bizDate, long tid)
+    public String freezeDateVariables(String job, RunDateContext context, LocalDateTime clock, long tid)
     {
-        return substituteDateVariables(job, configService.getBizDateValuesForDate(bizDate), tid);
+        return substituteDateVariables(job, configService.getDateValues(context, clock), tid);
     }
 
     /**
@@ -368,11 +424,13 @@ public class JobContentService
         // One table raising (a missing incremental position now raises) must not stop the rest of the
         // source from being re-templated: the tables after it would keep their old templates while the
         // edit that triggered this refresh is already committed.
+        LocalDateTime clock = LocalDateTime.now();
         for (VwEtlTableWithSource table : vwEtlTableWithSourceRepo
             .findBySidAndEnabledTrueAndStatusNotAndRetiredAtIsNull(sid, TableStatus.EXCLUDE_COLLECT))
         {
             try {
-                updateJob(table);
+                updateJob(table, calendarService.contextForTable(table.getCalendar(),
+                    clock.toLocalDate(), clock.toLocalTime()), clock);
             }
             catch (RuntimeException e) {
                 log.warn("Failed to regenerate the job template for tid {} after the source {} changed: {}",
@@ -398,23 +456,4 @@ public class JobContentService
         }
     }
 
-    /**
-     * Persist a manually edited job. Date variables are frozen here as well: addax no longer
-     * resolves them at runtime, so a literal value is the only thing the next run can use. The
-     * current business date anchors {@code biz_*}; {@code curr_*} is the save time.
-     */
-    public void updateJobContent(long tableId, String jobContent) {
-        EtlTable table = tableRepo.findById(tableId)
-            .orElseThrow(() -> new ApiException(404, "Table not found"));
-        if (table.getRetiredAt() != null) {
-            throw new ApiException(409, "采集表已退役，恢复后才能修改任务");
-        }
-        EtlJob etlJob = jobRepo.findById(tableId).orElseGet(() -> {
-            EtlJob newJob = new EtlJob();
-            newJob.setTid(tableId);
-            return newJob;
-        });
-        etlJob.setJob(substituteDateVariables(jobContent, configService.getBizDateValues(), tableId));
-        jobRepo.save(etlJob);
-    }
 }

@@ -15,7 +15,9 @@
 
     <v-alert type="info" variant="tonal" density="compact" class="date-warning">
       <strong>所有日期变量在生成任务内容时一次性冻结为确定值。</strong>
-      <code>biz_*</code> 跟随任务业务日；<code>curr_*</code> 使用生成时刻的真实日期时间。
+      <code>biz_*</code> 跟随任务业务日（由采集源的采集日历决定）；需要跨历法时使用
+      <code>nature_*</code>、<code>work_*</code>、<code>trade_*</code>。
+      <code>curr_*</code> 使用生成时刻的真实日期时间。
       替换结果直接写入任务 JSON，运行时不再解析变量；重试沿用已生成的任务内容，不会重新计算。
     </v-alert>
 

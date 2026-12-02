@@ -84,7 +84,7 @@
                 </v-col>
                 <v-col cols="12" md="3">
                   <v-text-field
-                    v-if="binding.valueType === 'BIZ_DATE'"
+                    v-if="isPartitionDateValueType(binding.valueType)"
                     v-model="binding.format"
                     label="日期格式"
                     placeholder="yyyyMMdd"
@@ -371,7 +371,12 @@
 
 <script setup lang="ts">
   import { HDFS_COMPRESS_FORMATS } from '@/utils';
-  import { isDorisTarget as isDorisTargetOf, targetFamily } from '@/utils/target-options';
+  import {
+    isDorisTarget as isDorisTargetOf,
+    isPartitionDateValueType,
+    partitionValueTypeItems,
+    targetFamily,
+  } from '@/utils/target-options';
   import type { HdfsPartitionBinding, VEtlWithSource } from '@/types/database';
   import { computed, watch } from 'vue';
 
@@ -451,33 +456,27 @@
 
   const partitionBindings = computed(() => table.value.targetOptions.hdfs.partitionBindings || []);
 
-  // Why: the target contract rejects more than one BIZ_DATE partition.
-  const valueTypeItems = (index: number) => [
-    {
-      title: '业务日期',
-      value: 'BIZ_DATE',
-      props: {
-        disabled: partitionBindings.value.some(
-          (binding, other) => other !== index && binding.valueType === 'BIZ_DATE'
-        ),
-      },
-    },
-    { title: '固定值', value: 'CONSTANT' },
-  ];
+  // Why: the target contract rejects more than one date-bearing partition.
+  const valueTypeItems = (index: number) =>
+    partitionValueTypeItems(
+      partitionBindings.value.some(
+        (binding, other) => other !== index && isPartitionDateValueType(binding.valueType)
+      )
+    );
 
   const addPartitionBinding = () => {
     const hdfs = table.value.targetOptions.hdfs;
     if (!hdfs.partitionBindings) {
       hdfs.partitionBindings = [];
     }
-    const hasBusinessDate = partitionBindings.value.some(
-      binding => binding.valueType === 'BIZ_DATE'
+    const hasDate = partitionBindings.value.some(binding =>
+      isPartitionDateValueType(binding.valueType)
     );
     partitionBindings.value.push({
       name: '',
-      valueType: hasBusinessDate ? 'CONSTANT' : 'BIZ_DATE',
+      valueType: hasDate ? 'CONSTANT' : 'BIZ_DATE',
       value: '',
-      format: hasBusinessDate ? '' : 'yyyyMMdd',
+      format: hasDate ? '' : 'yyyyMMdd',
     } as HdfsPartitionBinding);
   };
 

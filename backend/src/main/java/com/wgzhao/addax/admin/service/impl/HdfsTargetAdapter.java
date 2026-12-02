@@ -17,11 +17,13 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.ColumnService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.RefreshTiming;
+import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.target.HdfsConnectionManager;
 import com.wgzhao.addax.admin.service.target.HdfsTargetSettings;
@@ -41,6 +43,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.text.MessageFormat;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -62,6 +65,7 @@ public class HdfsTargetAdapter
 {
 
     private final DictService dictService;
+    private final CalendarService calendarService;
     private final ColumnService columnService;
     private final ColumnMappingService columnMappingService;
     private final EtlJourService jourService;
@@ -106,7 +110,15 @@ public class HdfsTargetAdapter
     public boolean hasDateDimension(VwEtlTableWithSource table)
     {
         return table != null && TargetOptions.hdfsPartitionBindings(table.getTargetOptions()).stream()
-            .anyMatch(binding -> "BIZ_DATE".equalsIgnoreCase(binding.valueType()));
+            .anyMatch(binding -> isDateValueType(binding.valueType()));
+    }
+
+    private static boolean isDateValueType(String valueType)
+    {
+        return "BIZ_DATE".equalsIgnoreCase(valueType)
+            || "NATURAL_DATE".equalsIgnoreCase(valueType)
+            || "WORK_DATE".equalsIgnoreCase(valueType)
+            || "TRADE_DATE".equalsIgnoreCase(valueType);
     }
 
     private static String normalizeComment(String v)
@@ -144,29 +156,42 @@ public class HdfsTargetAdapter
         return connectionManager.open(targetFor(table));
     }
 
-    private List<PartitionValue> resolvePartitionValues(VwEtlTableWithSource table, LocalDate targetDate)
+    private List<PartitionValue> resolvePartitionValues(VwEtlTableWithSource table, RunDateContext context)
     {
         List<PartitionValue> values = new ArrayList<>();
         for (TargetOptions.HdfsPartitionBinding binding :
             TargetOptions.hdfsPartitionBindings(table.getTargetOptions()))
         {
             String value;
-            if ("BIZ_DATE".equalsIgnoreCase(binding.valueType()))
-            {
-                String format = StringUtils.defaultIfBlank(binding.format(), DEFAULT_PART_FORMAT);
-                value = targetDate.format(DateTimeFormatter.ofPattern(format));
-            }
-            else if ("CONSTANT".equalsIgnoreCase(binding.valueType()))
+            if ("CONSTANT".equalsIgnoreCase(binding.valueType()))
             {
                 value = StringUtils.defaultString(binding.value());
             }
             else
             {
-                throw new IllegalArgumentException("Unsupported partition valueType: " + binding.valueType());
+                LocalDate date = partitionDate(binding.valueType(), context);
+                if (date == null)
+                {
+                    throw new IllegalArgumentException("Unsupported partition valueType: " + binding.valueType());
+                }
+                String format = StringUtils.defaultIfBlank(binding.format(), DEFAULT_PART_FORMAT);
+                value = date.format(DateTimeFormatter.ofPattern(format));
             }
             values.add(new PartitionValue(binding.name(), value));
         }
         return values;
+    }
+
+    private static LocalDate partitionDate(String valueType, RunDateContext context)
+    {
+        return switch (valueType == null ? "" : valueType.toUpperCase(Locale.ROOT))
+        {
+            case "BIZ_DATE" -> context.effective();
+            case "NATURAL_DATE" -> context.natural();
+            case "WORK_DATE" -> context.work();
+            case "TRADE_DATE" -> context.trade();
+            default -> null;
+        };
     }
 
     private TargetPreparationResult addPartitions(long taskId, Long executionId,
@@ -264,13 +289,15 @@ public class HdfsTargetAdapter
 
     @Override
     public TargetPreparationResult prepareBeforeRun(long taskId, Long executionId,
-        VwEtlTableWithSource table, LocalDate bizDate)
+        VwEtlTableWithSource table, RunDateContext context)
     {
         if (table == null) {
             return TargetPreparationResult.failed(FailureStage.PREPARE,
                 "目标端准备失败: 采集表为空", null, "TargetTableMissing");
         }
-        List<PartitionValue> partitions = resolvePartitionValues(table, bizDate);
+        // Use the same context the writer was rendered with: a cross-calendar partition must be
+        // created for exactly the value the job writes to, not one recomputed from the date.
+        List<PartitionValue> partitions = resolvePartitionValues(table, context);
         if (partitions.isEmpty())
         {
             return TargetPreparationResult.ok();
@@ -285,11 +312,24 @@ public class HdfsTargetAdapter
     @Override
     public String buildWriterJob(VwEtlTableWithSource table)
     {
-        return buildWriterJobForDate(table, configService.getBizDateAsDate());
+        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
     }
 
     @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
+    {
+        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
+    {
+        return buildWriterJobForDate(table, context, LocalDateTime.now());
+    }
+
+    @Override
+    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
+        LocalDateTime clock)
     {
         HdfsTargetSettings settings = settingsFor(table);
         String template = resolveWriterTemplate(table);
@@ -317,10 +357,10 @@ public class HdfsTargetAdapter
         values.put("hadoopConfig", settings.hadoopConfig().toString());
         fillConnectionPlaceholders(values, table);
         values.put("column", resolveColumnPlaceholder(template, table));
-        values.putAll(configService.getBizDateValuesForDate(targetDate));
+        values.putAll(configService.getDateValues(context, clock));
 
         Path hdfsPath = Paths.get(settings.hdfsPrefix(), table.getTargetDb(), table.getTargetTable());
-        for (PartitionValue partition : resolvePartitionValues(table, targetDate))
+        for (PartitionValue partition : resolvePartitionValues(table, context))
         {
             hdfsPath = hdfsPath.resolve(partition.name() + "=" + partition.value());
         }
@@ -824,7 +864,7 @@ public class HdfsTargetAdapter
     private Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
     {
         String datePartition = TargetOptions.hdfsPartitionBindings(table.getTargetOptions()).stream()
-            .filter(binding -> "BIZ_DATE".equalsIgnoreCase(binding.valueType()))
+            .filter(binding -> isDateValueType(binding.valueType()))
             .map(TargetOptions.HdfsPartitionBinding::name)
             .findFirst()
             .orElse(null);
