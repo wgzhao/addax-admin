@@ -61,7 +61,8 @@
     "vue-tsc": "^3.3.14"
   },
   "resolutions": {
-    "minimatch": "11.0.1"
+    "glob": "^14.0.7",
+    "minimatch": "11.0.10"
   },
   "lint-staged": {
     "**/*.{js,mjs,ts,vue}": [
