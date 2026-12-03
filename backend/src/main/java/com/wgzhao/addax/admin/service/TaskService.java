@@ -1037,34 +1037,40 @@ public class TaskService
 
     public List<Map<String, Object>> getAllTaskStatus()
     {
-        // 第一次采集时的估算默认耗时（秒），可按需调整或从配置读取
-        int defaultTakeSecs = 300;
+        // First run has no history; 300s is only a starting guess for the ratio.
+        int defaultRefSecs = 300;
         String sql = """
             select
             id,
             t.sid,
             target_db || '.' ||  target_table as tbl,
             status,
-            to_char(start_time, 'yyyy-MM-dd HH24:MM:SS') as start_time,
+            to_char(start_time, 'yyyy-MM-dd HH24:MI:SS') as start_time,
             q.claimed_by,
-            least(
-            100,
-            round(
-            case when status in ('E','W') then 0
-                else  extract(epoch from now() - t.start_time) * 100.0 / COALESCE(b.take_secs, ?)
-            end ,0
-            )
-            )::int
-            as progress
+            case when t.status = 'R' then
+            least(99, greatest(0,
+                round(extract(epoch from now() - t.start_time) * 100.0 / r.ref_secs, 0)
+            ))
+            else 0 end::int
+            as progress,
+            (t.status = 'R'
+             and extract(epoch from now() - t.start_time) >= r.ref_secs) as overdue
             from etl_table t
-            left join
-            (
-            select tid,
-            take_secs,
-            row_number() over (partition by tid order by start_at desc) as rn
-            from etl_statistic
-            ) b
-            on t.id = b.tid and t.status in ( 'R', 'W')
+            cross join lateral (
+            select coalesce(
+                nullif(greatest(
+                    coalesce((
+                        select s.take_secs
+                        from etl_statistic s
+                        where s.tid = t.id and s.take_secs > 0
+                        order by s.start_at desc
+                        limit 1
+                    ), 0),
+                    coalesce(t.duration, 0)
+                ), 0),
+                ?
+            ) as ref_secs
+            ) r
             left join
             (
             select tid,
@@ -1075,10 +1081,9 @@ public class TaskService
             ) q
             on t.id = q.tid and q.qrn = 1
             where t.status in ('R', 'W')
-              and (rn = 1 or rn is null)
             order by id
             """;
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, defaultTakeSecs);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, defaultRefSecs);
         for (Map<String, Object> row : rows) {
             Object idObj = row.get("id");
             if (!(idObj instanceof Number num)) {
