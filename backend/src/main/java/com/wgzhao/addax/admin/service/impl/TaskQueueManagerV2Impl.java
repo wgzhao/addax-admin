@@ -523,19 +523,24 @@ public class TaskQueueManagerV2Impl
         }
 
         Set<Long> consumedJobIds = new HashSet<>();
+        Set<String> exhaustedWorkers = new HashSet<>();
         while (true) {
-            WorkerSlot selected = selectWorkerSwrr(slots);
-            if (selected == null) return; // all workers have no available slots
+            Selection selection = selectWorkerSwrr(slots, exhaustedWorkers);
+            if (selection == null) return; // no worker has a free slot and nothing left to try
+            WorkerSlot selected = selection.slot();
 
             Optional<JobClaim> maybe = findClaimableJobForWorker(selected, pendingJobs, consumedJobIds, clusterSourceRunning);
             if (maybe.isEmpty()) {
-                selected.slots = 0;
+                // This turn assigned nothing, so it must not move the SWRR credit either.
+                rollbackSelection(selection);
+                exhaustedWorkers.add(selected.instanceId());
                 continue;
             }
 
             JobClaim claim = maybe.get();
             EtlJobQueue job = claim.job();
             Integer trackedSid = claim.trackedSid();
+            boolean settled = false;
 
             // Publish job to worker's channel
             try {
@@ -551,9 +556,12 @@ public class TaskQueueManagerV2Impl
                     log.error("No listener on channel {} for job {} (worker deaf) — releasing claim", channel, job.getId());
                     jobQueueService.releaseClaim(job.getId(), 2, selected.instanceId(),
                         DEFAULT_LEASE_SECONDS - 30);
-                    selected.slots = 0; // do not keep claiming jobs for a worker that cannot hear us this cycle
+                    rollbackSelection(selection);
+                    exhaustedWorkers.add(selected.instanceId()); // do not keep claiming jobs for a deaf worker this cycle
                     continue;
                 }
+                commitSelection(selection);
+                settled = true;
                 selected.reserve(trackedSid);
                 if (trackedSid != null) {
                     clusterSourceRunning.merge(trackedSid, 1, Integer::sum);
@@ -568,6 +576,10 @@ public class TaskQueueManagerV2Impl
             }
             catch (Exception e) {
                 log.error("Failed to publish task assignment for jobId={} to worker={}", job.getId(), selected.instanceId(), e);
+                if (!settled) {
+                    rollbackSelection(selection);
+                    exhaustedWorkers.add(selected.instanceId());
+                }
                 consumedJobIds.add(job.getId());
                 try { jobQueueService.releaseClaim(job.getId(), 5, selected.instanceId(),
                     DEFAULT_LEASE_SECONDS - 30); } catch (Exception ignored) {}
@@ -648,27 +660,37 @@ public class TaskQueueManagerV2Impl
 
     /**
      * Smooth Weighted Round Robin selection.
-     * Each call: all workers gain configuredWeight, then the one with highest currentWeight
-     * and available slots is chosen and loses totalWeight.
      *
-     * @return selected WorkerSlot, or null if no worker has slots
+     * <p>A call only opens a provisional turn: every eligible worker has accumulated its weight
+     * and one of them has been picked, but nothing is settled until the caller assigns a job and
+     * calls {@link #commitSelection}. A turn that assigns nothing must be rolled back via
+     * {@link #rollbackSelection} and that worker exhausted for the rest of the cycle.</p>
+     *
+     * <p>Credit must never move on blocked attempts. When a source sits at its cluster-wide
+     * concurrency cap, every 3s dispatch cycle finds pending jobs it cannot assign; if those
+     * attempts kept adding weight, the heavier worker ended each cycle with net-positive credit
+     * while the lighter one lost ground, so all released slots went to the heavier node forever.</p>
+     *
+     * @param exhausted workers that already proved unable to take any pending job this cycle
+     * @return the provisional turn, or null when no eligible worker has a free slot
      */
-    private WorkerSlot selectWorkerSwrr(List<WorkerSlot> slots)
+    private Selection selectWorkerSwrr(List<WorkerSlot> slots, Set<String> exhausted)
     {
         if (slots.isEmpty()) return null;
 
-        double totalWeight = slots.stream().mapToDouble(WorkerSlot::weight).sum();
-
-        // Step 1: every worker accumulates its configured weight
+        Map<String, Double> added = new HashMap<>();
         for (WorkerSlot s : slots) {
-            swrrCurrentWeight.merge(s.instanceId(), s.weight(), Double::sum);
+            if (exhausted.contains(s.instanceId())) continue;
+            added.merge(s.instanceId(), s.weight(), Double::sum);
         }
+        if (added.isEmpty()) return null;
+        added.forEach((id, weight) -> swrrCurrentWeight.merge(id, weight, Double::sum));
 
-        // Step 2: select the worker with the highest accumulated weight that has a free slot
+        // Select the worker with the highest accumulated weight that has a free slot
         WorkerSlot selected = null;
         double maxCw = Double.NEGATIVE_INFINITY;
         for (WorkerSlot s : slots) {
-            if (s.slots <= 0) continue;
+            if (s.slots <= 0 || exhausted.contains(s.instanceId())) continue;
             double cw = swrrCurrentWeight.getOrDefault(s.instanceId(), 0.0);
             if (cw > maxCw) {
                 maxCw = cw;
@@ -676,13 +698,32 @@ public class TaskQueueManagerV2Impl
             }
         }
 
-        if (selected == null) return null;
+        if (selected == null) {
+            rollbackSelection(added);
+            return null;
+        }
 
-        // Step 3: deduct total weight from the selected worker
-        swrrCurrentWeight.merge(selected.instanceId(), -totalWeight, Double::sum);
-
-        return selected;
+        double totalWeight = added.values().stream().mapToDouble(Double::doubleValue).sum();
+        return new Selection(selected, added, totalWeight);
     }
+
+    /** Settle a turn that actually assigned a job: the winner pays the full weight of the round. */
+    private void commitSelection(Selection selection)
+    {
+        swrrCurrentWeight.merge(selection.slot().instanceId(), -selection.totalWeight(), Double::sum);
+    }
+
+    private void rollbackSelection(Selection selection)
+    {
+        rollbackSelection(selection.added());
+    }
+
+    private void rollbackSelection(Map<String, Double> added)
+    {
+        added.forEach((id, weight) -> swrrCurrentWeight.merge(id, -weight, Double::sum));
+    }
+
+    private record Selection(WorkerSlot slot, Map<String, Double> added, double totalWeight) {}
 
     private record JobClaim(EtlJobQueue job, Integer trackedSid)
     {
