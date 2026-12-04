@@ -17,15 +17,17 @@
         </v-chip>
       </template>
       <template #item.progress="{ item }">
-        <v-progress-linear
-          :model-value="item.displayProgress ?? item.progress"
-          :buffer-value="item.progress"
-          height="16"
-          color="primary"
-          striped
-          rounded
-          style="min-width: 80px"
-        ></v-progress-linear>
+        <div class="task-progress">
+          <v-progress-linear
+            :model-value="parseProgress(item.progress)"
+            :color="item.overdue ? 'warning' : 'primary'"
+            :title="item.overdue ? '已超过预估耗时，仍在运行' : undefined"
+            height="8"
+            rounded
+            class="task-progress__bar"
+          ></v-progress-linear>
+          <span v-if="item.overdue" class="task-progress__overdue">超预估</span>
+        </div>
       </template>
       <template #item.node_name="{ item }">
         <span>{{ item.node_name || '-' }}</span>
@@ -87,7 +89,7 @@
     node_name?: string;
     start_time?: string;
     progress?: number;
-    displayProgress?: number;
+    overdue?: boolean;
     [key: string]: any;
   };
 
@@ -110,7 +112,6 @@
   };
 
   let refreshTimer: any = null;
-  let progressAnimator: any = null;
 
   const intervalMs = computed(() => {
     const v = props.refreshInterval ?? 3;
@@ -136,14 +137,8 @@
       if (existing) {
         // 原地更新，避免整表替换导致闪烁
         Object.assign(existing, incoming);
-        if (existing.displayProgress == null) {
-          existing.displayProgress = incoming.progress ?? 0;
-        }
       } else {
-        taskStatus.value.push({
-          ...incoming,
-          displayProgress: incoming.progress ?? 0,
-        });
+        taskStatus.value.push(incoming);
       }
     }
 
@@ -192,31 +187,8 @@
     }, intervalMs.value);
   }
 
-  function startProgressAnimator() {
-    if (progressAnimator) {
-      clearInterval(progressAnimator);
-      progressAnimator = null;
-    }
-    // 低频平滑追赶，减少进度条跳变感
-    progressAnimator = setInterval(() => {
-      taskStatus.value.forEach(item => {
-        const target = parseProgress(item.progress);
-        const current = parseProgress(item.displayProgress);
-        if (current === target) return;
-        if (current > target) {
-          item.displayProgress = target;
-          return;
-        }
-        const diff = target - current;
-        const step = Math.max(1, Math.ceil(diff * 0.25));
-        item.displayProgress = Math.min(target, current + step);
-      });
-    }, 120);
-  }
-
   onMounted(() => {
     startAutoRefresh();
-    startProgressAnimator();
   });
 
   watch(intervalMs, () => {
@@ -225,7 +197,6 @@
 
   onUnmounted(() => {
     if (refreshTimer) clearInterval(refreshTimer);
-    if (progressAnimator) clearInterval(progressAnimator);
   });
 
   function getStatusColor(status: string) {
@@ -257,6 +228,26 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .task-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 80px;
+  }
+
+  .task-progress__bar {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .task-progress__overdue {
+    flex: none;
+    font-size: 11px;
+    line-height: 1;
+    color: rgb(var(--v-theme-warning));
+    white-space: nowrap;
   }
 
   .task-empty {
