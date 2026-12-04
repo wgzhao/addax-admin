@@ -61,6 +61,7 @@
     "vue-tsc": "^3.3.14"
   },
   "resolutions": {
+    "cross-spawn": "^7.1.2",
     "glob": "^14.0.7",
     "minimatch": "11.0.10"
   },
