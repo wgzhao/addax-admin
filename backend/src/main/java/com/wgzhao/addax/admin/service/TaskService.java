@@ -1048,10 +1048,10 @@ public class TaskService
             to_char(start_time, 'yyyy-MM-dd HH24:MI:SS') as start_time,
             q.claimed_by,
             case when t.status = 'R' then
-            least(99, greatest(0,
-                round(extract(epoch from now() - t.start_time) * 100.0 / r.ref_secs, 0)
+            least(99.0, greatest(0.0,
+                extract(epoch from now() - t.start_time) * 100.0 / r.ref_secs
             ))
-            else 0 end::int
+            else 0.0 end::float8
             as progress,
             (t.status = 'R'
              and extract(epoch from now() - t.start_time) >= r.ref_secs) as overdue
