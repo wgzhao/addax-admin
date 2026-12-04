@@ -22,6 +22,7 @@
             :model-value="parseProgress(item.progress)"
             :color="item.overdue ? 'warning' : 'primary'"
             :title="item.overdue ? '已超过预估耗时，仍在运行' : undefined"
+            :transition="{ duration: intervalMs }"
             height="8"
             rounded
             class="task-progress__bar"
@@ -215,7 +216,9 @@
     if (progress == null) return 0;
     const num = Number(progress);
     if (Number.isNaN(num)) return 0;
-    return Math.max(0, Math.min(100, Math.floor(num)));
+    // Keep the fractional part: the bar glides between polls, and rounding here
+    // would re-quantize slow runs back into visible steps.
+    return Math.max(0, Math.min(100, num));
   }
 </script>
 
@@ -240,6 +243,12 @@
   .task-progress__bar {
     flex: 1 1 auto;
     min-width: 0;
+  }
+
+  /* Vuetify eases the bar in 200ms; over a poll interval the value must move at
+     a constant speed, so drop the default easing for this bar only. */
+  .task-progress__bar :deep(.v-progress-linear__determinate) {
+    transition-timing-function: linear;
   }
 
   .task-progress__overdue {
