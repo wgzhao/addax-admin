@@ -1,5 +1,5 @@
 <template>
-  <Line v-if="ready" :data="chartData" :options="options" />
+  <Line v-if="ready" :key="isDark ? 'dark' : 'light'" :data="chartData" :options="options" />
 </template>
 
 <script setup lang="ts">
@@ -40,7 +40,8 @@
     );
   });
 
-  const { onSurface, grid, palette, tooltip, hexToRgba } = useChartTheme();
+  const { isDark, onSurface, onSurfaceVariant, grid, palette, tooltip, hexToRgba } =
+    useChartTheme();
 
   const ready = computed(() => props.labels.length > 0 && props.series.length > 0);
   const dualAxis = computed(() => props.series.some(s => s.yAxisID === 'y1'));
@@ -95,24 +96,27 @@
   const options = computed<ChartOptions<'line'>>(() => ({
     responsive: true,
     maintainAspectRatio: false,
+    color: onSurface.value,
     interaction: { mode: 'index', intersect: false },
     layout: { padding: { left: 10, right: 25, top: 25, bottom: 0 } },
     scales: {
       x: {
+        border: { color: grid.value },
         grid: { display: false },
-        ticks: { color: onSurface.value, maxRotation: 0, autoSkipPadding: 12 },
+        ticks: { color: onSurfaceVariant.value, maxRotation: 0, autoSkipPadding: 12 },
         stacked: props.stacked,
       },
       y: {
         beginAtZero: true,
         stacked: props.stacked,
+        border: { color: grid.value },
         grid: { color: grid.value },
         ticks: {
-          color: onSurface.value,
+          color: onSurfaceVariant.value,
           callback: value => format(props.valueFormatter, value),
         },
         title: props.yTitle
-          ? { display: true, text: props.yTitle, color: onSurface.value }
+          ? { display: true, text: props.yTitle, color: onSurfaceVariant.value }
           : { display: false },
       },
       ...(dualAxis.value
@@ -120,13 +124,14 @@
             y1: {
               position: 'right' as const,
               beginAtZero: true,
+              border: { color: grid.value },
               grid: { drawOnChartArea: false },
               ticks: {
-                color: onSurface.value,
+                color: onSurfaceVariant.value,
                 callback: (value: unknown) => format(props.y1Formatter, value),
               },
               title: props.y1Title
-                ? { display: true, text: props.y1Title, color: onSurface.value }
+                ? { display: true, text: props.y1Title, color: onSurfaceVariant.value }
                 : { display: false },
             },
           }

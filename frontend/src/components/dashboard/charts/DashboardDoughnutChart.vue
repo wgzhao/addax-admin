@@ -1,6 +1,6 @@
 <template>
   <div class="doughnut-wrapper">
-    <Doughnut v-if="ready" :data="chartData" :options="options" />
+    <Doughnut v-if="ready" :key="isDark ? 'dark' : 'light'" :data="chartData" :options="options" />
     <div v-if="centerText" class="doughnut-center">
       <div class="doughnut-center-value">{{ centerText }}</div>
       <div v-if="centerLabel" class="doughnut-center-label">{{ centerLabel }}</div>
@@ -29,7 +29,7 @@
     chart.Chart.register(chart.DoughnutController, chart.ArcElement, chart.Tooltip, chart.Legend);
   });
 
-  const { onSurface, tooltip } = useChartTheme();
+  const { isDark, onSurface, tooltip } = useChartTheme();
 
   const ready = computed(() => props.labels.length > 0 && props.values.some(v => v > 0));
 
