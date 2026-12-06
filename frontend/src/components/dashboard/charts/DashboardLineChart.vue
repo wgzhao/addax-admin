@@ -147,7 +147,7 @@
           boxWidth: 8,
           boxHeight: 8,
           padding: 16,
-          font: { size: 11 },
+          font: { size: 12 },
         },
       },
       tooltip: {
