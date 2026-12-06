@@ -18,6 +18,8 @@ export interface RiskItem {
   title: string;
   detail: string;
   severity: 'critical' | 'warning' | 'info';
+  categoryLabel?: string;
+  isMono?: boolean;
   to?: string;
 }
 
@@ -159,6 +161,8 @@ export function useExecutiveDashboard() {
           row.last_error ? ` · ${truncate(row.last_error)}` : ''
         }`,
         severity: 'critical',
+        categoryLabel: '失败',
+        isMono: true,
         to: `/table/detail/${row.tid}`,
       });
     }
@@ -169,6 +173,7 @@ export function useExecutiveDashboard() {
         title: '采集缺失',
         detail: `近 7 天共有 ${missingTotal.value} 表·天未采集`,
         severity: 'warning',
+        categoryLabel: '缺失',
         to: '/table',
       });
     }
@@ -179,6 +184,8 @@ export function useExecutiveDashboard() {
         title: `${row.source_db}.${row.source_table}`,
         detail: `平均耗时 ${formatSeconds(row.avg_secs)}，近 ${row.days} 天偏慢`,
         severity: 'warning',
+        categoryLabel: '慢表',
+        isMono: true,
         to: `/table/detail/${row.tid}`,
       });
     }

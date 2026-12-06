@@ -25,7 +25,18 @@
             <v-icon size="16">{{ iconFor(item.severity) }}</v-icon>
           </span>
           <span class="risk-copy">
-            <span class="risk-title">{{ item.title }}</span>
+            <span class="risk-title-row">
+              <span class="risk-title" :class="{ 'ds-mono-text': item.isMono }">{{
+                item.title
+              }}</span>
+              <span
+                v-if="item.categoryLabel"
+                class="risk-tag"
+                :class="`risk-tag--${item.severity}`"
+              >
+                {{ item.categoryLabel }}
+              </span>
+            </span>
             <span class="risk-detail">{{ item.detail }}</span>
           </span>
           <v-icon v-if="item.to" size="16" class="risk-arrow">mdi-chevron-right</v-icon>
@@ -123,6 +134,13 @@
     flex: 1 1 auto;
   }
 
+  .risk-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .risk-title {
     font-size: 13px;
     font-weight: 600;
@@ -130,13 +148,38 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .risk-tag {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .risk-tag--critical {
+    background: rgba(var(--v-theme-error), 0.1);
+    color: rgb(var(--v-theme-error));
+  }
+
+  .risk-tag--warning {
+    background: rgba(var(--v-theme-warning), 0.12);
+    color: rgb(var(--v-theme-warning));
+  }
+
+  .risk-tag--info {
+    background: rgba(var(--v-theme-info), 0.1);
+    color: rgb(var(--v-theme-info));
   }
 
   .risk-detail {
-    margin-top: 1px;
-    font-size: 11px;
+    margin-top: 2px;
+    font-size: 12px;
     line-height: 1.45;
-    color: var(--ds-text-3);
+    color: var(--ds-text-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

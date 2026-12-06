@@ -39,10 +39,12 @@
   .section-card {
     display: flex;
     flex-direction: column;
+    height: 100%;
     min-width: 0;
     border: 1px solid var(--ds-border-default);
     border-radius: var(--ds-radius-md);
     background: var(--ds-surface-raised);
+    box-shadow: var(--ds-shadow-sm);
   }
 
   .section-card--flat {

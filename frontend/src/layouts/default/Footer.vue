@@ -1,5 +1,5 @@
 <template>
-  <v-footer app height="40" class="app-footer">
+  <footer class="app-footer">
     <div class="footer-links">
       <router-link to="/help" class="footer-link">帮助中心</router-link>
       <router-link to="/status" class="footer-link">系统状态</router-link>
@@ -17,7 +17,7 @@
     <span class="footer-meta footer-meta--version" :title="buildTitle">
       {{ versionLabel }}
     </span>
-  </v-footer>
+  </footer>
 </template>
 
 <script setup lang="ts">
@@ -38,14 +38,12 @@
 
 <style scoped>
   .app-footer {
-    position: fixed !important;
-    bottom: 0 !important;
-    left: 0;
-    right: 0;
+    display: flex;
+    align-items: center;
+    flex: none;
     gap: 12px;
     min-height: 40px;
-    padding-inline: 16px;
-    z-index: 1005;
+    padding: 0 20px;
     border-top: 1px solid var(--ds-border-subtle);
     background: rgb(var(--v-theme-surface));
     color: var(--ds-text-3);

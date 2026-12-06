@@ -30,7 +30,9 @@
             <EmptyDashboardGuide v-if="isEmptyEnvironment" />
 
             <template v-else>
-              <v-row density="comfortable" class="exec-row">
+              <HealthHero :health-rate="healthRate" :totals="totals" :status="healthStatus" />
+
+              <v-row density="comfortable" align="stretch" class="exec-row">
                 <v-col cols="12" lg="5">
                   <RiskQueue
                     :items="riskItems"
@@ -43,8 +45,6 @@
                   <TodayPulse compact @show-all="tab = 'today'" />
                 </v-col>
               </v-row>
-
-              <HealthHero :health-rate="healthRate" :totals="totals" :status="healthStatus" />
 
               <KpiRow
                 :today-data="todayData"
@@ -337,13 +337,13 @@
 
 <style scoped>
   .dashboard-container {
-    min-height: 100vh;
+    min-height: 100%;
     width: 100%;
     position: relative;
     /* Why: clip keeps the horizontal guard without creating a scroll container */
     overflow-x: clip;
     transition: background 0.3s ease;
-    background: rgb(var(--v-theme-surface));
+    background: rgb(var(--v-theme-background));
   }
 
   .dashboard-window {

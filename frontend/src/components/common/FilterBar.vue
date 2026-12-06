@@ -6,11 +6,16 @@
         v-model="model"
         mandatory
         density="compact"
-        variant="outlined"
-        divided
+        variant="text"
         class="filter-toggle"
       >
-        <v-btn v-for="range in ranges" :key="range.value" :value="range.value" size="small">
+        <v-btn
+          v-for="range in ranges"
+          :key="range.value"
+          :value="range.value"
+          size="small"
+          class="filter-toggle__btn"
+        >
           {{ range.label }}
         </v-btn>
       </v-btn-toggle>
@@ -60,26 +65,55 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 10px 14px;
-    padding: 8px 10px;
-    border: 1px solid var(--ds-border-subtle);
+    padding: 8px 12px;
+    border: 1px solid var(--ds-border-default);
     border-radius: var(--ds-radius-md);
-    background: rgba(var(--v-theme-on-surface), 0.02);
+    background: var(--ds-surface-raised);
+    box-shadow: var(--ds-shadow-sm);
   }
 
   .filter-group {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
 
   .filter-label {
     font-size: 12px;
-    color: var(--ds-text-3);
+    color: var(--ds-text-2);
     white-space: nowrap;
   }
 
   .filter-toggle {
-    border-radius: var(--ds-radius-sm);
+    height: auto !important;
+    padding: 3px;
+    gap: 2px;
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 8px;
+    background: rgba(var(--v-theme-on-surface), 0.04);
+  }
+
+  .filter-toggle :deep(.filter-toggle__btn) {
+    min-width: 68px;
+    height: 28px !important;
+    padding-inline: 12px;
+    border-radius: 6px !important;
+    color: var(--ds-text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .filter-toggle :deep(.filter-toggle__btn .v-btn__overlay) {
+    opacity: 0 !important;
+  }
+
+  .filter-toggle :deep(.filter-toggle__btn.v-btn--active) {
+    background: rgb(var(--v-theme-surface));
+    color: rgb(var(--v-theme-primary));
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(2, 6, 23, 0.12);
   }
 
   .filter-env {
