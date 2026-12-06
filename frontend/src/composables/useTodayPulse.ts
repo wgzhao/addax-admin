@@ -160,6 +160,11 @@ export const nowPct = computed(() => {
   return ((now.getHours() * 60 + now.getMinutes()) / DAY_MINUTES) * 100;
 });
 
+export const nowLabel = computed(() => {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+});
+
 export async function loadTodayPulse(force = false) {
   if (requested && !force) return;
   requested = true;
@@ -179,5 +184,5 @@ export async function loadTodayPulse(force = false) {
 
 export function useTodayPulse() {
   void loadTodayPulse();
-  return { loading, rows, counts, switchTime, switchLabel, cutoverPct, ticks, nowPct };
+  return { loading, rows, counts, switchTime, switchLabel, cutoverPct, ticks, nowPct, nowLabel };
 }

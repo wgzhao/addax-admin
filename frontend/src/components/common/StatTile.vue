@@ -112,6 +112,7 @@
     border: 1px solid var(--ds-border-default);
     border-radius: var(--ds-radius-md);
     background: var(--ds-surface-raised);
+    box-shadow: var(--ds-shadow-sm);
     transition: border-color var(--ds-duration-fast) var(--ds-ease);
   }
 

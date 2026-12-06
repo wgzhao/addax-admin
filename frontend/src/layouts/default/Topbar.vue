@@ -252,7 +252,7 @@
   .topbar-bar :deep(.top-nav-btn--active) {
     background: rgba(var(--v-theme-primary), 0.1) !important;
     color: rgb(var(--v-theme-primary)) !important;
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .topbar-bar :deep(.top-nav-btn--active .v-btn__overlay) {

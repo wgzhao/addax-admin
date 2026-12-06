@@ -39,12 +39,13 @@
         <span>{{ totals.done }}/{{ totals.total }}</span>
       </div>
       <div class="health-track">
-        <span class="seg seg--done" :style="{ flexGrow: Math.max(totals.done, 0) }" />
-        <span class="seg seg--failed" :style="{ flexGrow: Math.max(totals.failed, 0) }" />
+        <span v-if="totals.done > 0" class="seg seg--done" :style="{ flexGrow: totals.done }" />
         <span
-          class="seg seg--rest"
-          :style="{ flexGrow: Math.max(totals.total - totals.done - totals.failed, 0) }"
+          v-if="totals.failed > 0"
+          class="seg seg--failed"
+          :style="{ flexGrow: totals.failed }"
         />
+        <span v-if="restCount > 0" class="seg seg--rest" :style="{ flexGrow: restCount }" />
       </div>
       <div class="health-meter-foot">
         <span>成功率 {{ healthRate.toFixed(1) }}%</span>
@@ -55,11 +56,17 @@
 </template>
 
 <script setup lang="ts">
-  defineProps<{
+  import { computed } from 'vue';
+
+  const props = defineProps<{
     healthRate: number;
     totals: { total: number; done: number; failed: number; running: number; pending: number };
     status: { label: string; color: string; icon: string; message: string };
   }>();
+
+  const restCount = computed(() =>
+    Math.max(props.totals.total - props.totals.done - props.totals.failed, 0)
+  );
 </script>
 
 <style scoped>
@@ -74,6 +81,7 @@
     background:
       radial-gradient(circle at 8% 20%, rgba(var(--v-theme-primary), 0.08), transparent 42%),
       var(--ds-surface-raised);
+    box-shadow: var(--ds-shadow-sm);
   }
 
   .health-label {
@@ -90,16 +98,17 @@
   }
 
   .health-value {
-    font-size: 44px;
+    font-size: 40px;
     line-height: 1;
-    font-weight: 750;
-    letter-spacing: -0.04em;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
     color: rgb(var(--v-theme-on-surface));
   }
 
   .health-unit {
-    font-size: 20px;
-    font-weight: 650;
+    font-size: 19px;
+    font-weight: 600;
     color: var(--ds-text-2);
   }
 
@@ -133,7 +142,7 @@
 
   .health-counts b {
     color: rgb(var(--v-theme-on-surface));
-    font-weight: 650;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 

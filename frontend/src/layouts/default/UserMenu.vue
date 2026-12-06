@@ -3,9 +3,16 @@
     <template #activator="{ props }">
       <!-- Why: share the topbar nav button metrics; without top-nav-btn the
            global button reset inherits body weight (400) instead of 500 -->
-      <v-btn v-bind="props" class="top-nav-btn" variant="text" aria-label="账号菜单">{{
-        authStore.displayName || authStore.currentUserName
-      }}</v-btn>
+      <v-btn
+        v-bind="props"
+        class="top-nav-btn user-menu-btn"
+        variant="text"
+        prepend-icon="mdi-account-circle-outline"
+        append-icon="mdi-chevron-down"
+        aria-label="账号菜单"
+      >
+        {{ authStore.displayName || authStore.currentUserName }}
+      </v-btn>
     </template>
     <v-list density="compact" nav class="top-nav-menu-list user-nav-menu-list">
       <v-list-item
