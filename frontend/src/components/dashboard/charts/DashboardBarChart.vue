@@ -1,5 +1,11 @@
 <template>
-  <Bar v-if="ready" :data="chartData" :options="options" :plugins="barPlugins" />
+  <Bar
+    v-if="ready"
+    :key="isDark ? 'dark' : 'light'"
+    :data="chartData"
+    :options="options"
+    :plugins="barPlugins"
+  />
 </template>
 
 <script setup lang="ts">
@@ -42,7 +48,8 @@
     );
   });
 
-  const { onSurface, grid, palette, tooltip, hexToRgba } = useChartTheme();
+  const { isDark, onSurface, onSurfaceVariant, grid, palette, tooltip, hexToRgba } =
+    useChartTheme();
 
   const barPlugins = computed(() => (props.markers?.length ? [valueMarkerPlugin] : []));
   const ready = computed(() => props.labels.length > 0 && props.series.length > 0);
@@ -71,21 +78,23 @@
     const valueAxis = {
       stacked: props.stacked,
       beginAtZero: props.beginAtZero,
+      border: { color: grid.value },
       grid: { color: grid.value },
       ticks: {
-        color: onSurface.value,
+        color: onSurfaceVariant.value,
         font: { size: props.tickFontSize },
         callback: (value: unknown) => format(value),
       },
       title: props.yTitle
-        ? { display: true, text: props.yTitle, color: onSurface.value }
+        ? { display: true, text: props.yTitle, color: onSurfaceVariant.value }
         : { display: false },
     };
     const categoryAxis = {
       stacked: props.stacked,
+      border: { color: grid.value },
       grid: { display: false },
       ticks: {
-        color: onSurface.value,
+        color: onSurfaceVariant.value,
         font: { size: props.tickFontSize },
         maxRotation: props.horizontal ? 0 : 30,
         autoSkipPadding: 8,
@@ -96,6 +105,7 @@
       indexAxis: props.horizontal ? ('y' as const) : ('x' as const),
       responsive: true,
       maintainAspectRatio: false,
+      color: onSurface.value,
       layout: { padding: { left: 10, right: 25, top: 25, bottom: 0 } },
       // Why: in a horizontal bar chart the category axis is Y and the value
       // axis is X; formatting categories as durations turned table names into

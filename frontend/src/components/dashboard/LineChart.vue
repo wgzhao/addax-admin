@@ -1,6 +1,11 @@
 <template>
   <div class="chart-wrapper" :class="{ 'dark-mode': isDark }">
-    <Line v-if="chartReady" :data="areaData" :options="areaOptions" />
+    <Line
+      v-if="chartReady"
+      :key="isDark ? 'dark' : 'light'"
+      :data="areaData"
+      :options="areaOptions"
+    />
   </div>
 </template>
 
