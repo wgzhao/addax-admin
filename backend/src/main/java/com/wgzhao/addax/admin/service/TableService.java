@@ -666,6 +666,42 @@ public class TableService
     }
 
     /**
+     * Source ids for a batch of table ids in one query. The dispatch loop evaluates every pending
+     * job against every worker, so a per-candidate lookup turns one 3s cycle into thousands of SQL.
+     */
+    public Map<Long, Integer> findTableSids(Collection<Long> tids)
+    {
+        if (tids == null || tids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        for (EtlTableRepo.TableSid row : etlTableRepo.findTableSidsByIds(List.copyOf(tids))) {
+            if (row.getId() != null) {
+                result.put(row.getId(), row.getSid());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Source-level concurrency limits for the same batch as {@link #findTableSids}; null values
+     * (no limit configured) are preserved by the absent/loop check at the call site.
+     */
+    public Map<Long, Integer> findMaxConcurrency(Collection<Long> tids)
+    {
+        if (tids == null || tids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        for (VwEtlTableWithSourceRepo.MaxConcurrency row : vwEtlTableWithSourceRepo.findMaxConcurrencyByIds(List.copyOf(tids))) {
+            if (row.getId() != null) {
+                result.put(row.getId(), row.getMaxConcurrency());
+            }
+        }
+        return result;
+    }
+
+    /**
      * 设置任务为正在运行状态。
      *
      * <p>用条件更新而不是整行 save：调度线程持有的实体可能已过期，整行回写会覆盖并发修改；
@@ -935,8 +971,25 @@ public class TableService
     @Transactional
     public EtlTable createTable(EtlTable etl)
     {
-        collectionScopeService.assertCreatable(etl);
-        return etlTableRepo.save(etl);
+        return createTable(etl, null);
+    }
+
+    /**
+     * Create with a route snapshot already loaded for the surrounding batch. The snapshot is
+     * mutated with the saved row so later items in the same batch see it, exactly as the repeated
+     * per-item query did.
+     */
+    @Transactional
+    public EtlTable createTable(EtlTable etl, CollectionScopeService.RouteSnapshot snapshot)
+    {
+        CollectionScopeService.RouteSnapshot effective = snapshot != null
+            ? snapshot
+            : collectionScopeService.snapshotRoutes(
+                etl.getSid() == null ? List.of() : List.of(etl.getSid()));
+        collectionScopeService.assertCreatable(etl, effective);
+        EtlTable saved = etlTableRepo.save(etl);
+        effective.add(saved);
+        return saved;
     }
 
     @Transactional
@@ -992,8 +1045,14 @@ public class TableService
     @Transactional
     public List<EtlTable> batchCreateTable(List<EtlTable> tables)
     {
+        List<Integer> sids = tables.stream()
+            .map(EtlTable::getSid)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+        CollectionScopeService.RouteSnapshot snapshot = collectionScopeService.snapshotRoutes(sids);
         for (EtlTable table : tables) {
-            collectionScopeService.assertCreatable(table);
+            collectionScopeService.assertCreatable(table, snapshot);
         }
         return etlTableRepo.saveAll(tables);
     }

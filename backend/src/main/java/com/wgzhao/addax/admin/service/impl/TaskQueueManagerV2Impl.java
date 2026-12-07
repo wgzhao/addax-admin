@@ -514,6 +514,16 @@ public class TaskQueueManagerV2Impl
             return;
         }
 
+        // Load the routing facts once per cycle. Evaluating a candidate for every worker used to
+        // issue two point queries per (candidate, worker) pair, which at the 3s poll and 200
+        // pending jobs turned a single dispatch pass into thousands of SQL statements.
+        Set<Long> pendingTids = pendingJobs.stream()
+            .map(EtlJobQueue::getTid)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        Map<Long, Integer> tableSids = tableService.findTableSids(pendingTids);
+        Map<Long, Integer> maxConcurrencyByTid = tableService.findMaxConcurrency(pendingTids);
+
         // Cluster-wide per-source running totals (heartbeat + in-cycle reservations across all
         // workers). Source maxConcurrency is a cluster-level guarantee: without this sum it is
         // silently multiplied by the number of workers.
@@ -529,7 +539,8 @@ public class TaskQueueManagerV2Impl
             if (selection == null) return; // no worker has a free slot and nothing left to try
             WorkerSlot selected = selection.slot();
 
-            Optional<JobClaim> maybe = findClaimableJobForWorker(selected, pendingJobs, consumedJobIds, clusterSourceRunning);
+            Optional<JobClaim> maybe = findClaimableJobForWorker(selected, pendingJobs, consumedJobIds,
+                clusterSourceRunning, tableSids, maxConcurrencyByTid);
             if (maybe.isEmpty()) {
                 // This turn assigned nothing, so it must not move the SWRR credit either.
                 rollbackSelection(selection);
@@ -593,7 +604,9 @@ public class TaskQueueManagerV2Impl
     private Optional<JobClaim> findClaimableJobForWorker(WorkerSlot selected,
                                                          List<EtlJobQueue> candidates,
                                                          Set<Long> consumedJobIds,
-                                                         Map<Integer, Integer> clusterSourceRunning)
+                                                         Map<Integer, Integer> clusterSourceRunning,
+                                                         Map<Long, Integer> tableSids,
+                                                         Map<Long, Integer> maxConcurrencyByTid)
     {
         for (EtlJobQueue candidate : candidates) {
             long jobId = candidate.getId();
@@ -601,7 +614,8 @@ public class TaskQueueManagerV2Impl
                 continue;
             }
 
-            JobCheck check = assessJobForWorker(selected, candidate, clusterSourceRunning);
+            JobCheck check = assessJobForWorker(selected, candidate, clusterSourceRunning,
+                tableSids, maxConcurrencyByTid);
             if (!check.assignable()) {
                 continue;
             }
@@ -624,38 +638,42 @@ public class TaskQueueManagerV2Impl
     /**
      * Check whether the current worker ledger can still accept this job without claiming it first.
      */
-    private JobCheck assessJobForWorker(WorkerSlot selected, EtlJobQueue job, Map<Integer, Integer> clusterSourceRunning)
+    private JobCheck assessJobForWorker(WorkerSlot selected, EtlJobQueue job,
+                                        Map<Integer, Integer> clusterSourceRunning,
+                                        Map<Long, Integer> tableSids,
+                                        Map<Long, Integer> maxConcurrencyByTid)
     {
         if (selected.running() >= selected.concurrentLimit()) {
             return new JobCheck(false, null);
         }
 
-        EtlTable table = tableService.getTable(job.getTid());
-        if (table == null) {
+        // The maps were loaded once for the whole cycle from etl_table / the source view.
+        Integer sid = tableSids.get(job.getTid());
+        if (sid == null) {
             return new JobCheck(true, null);
         }
 
-        VwEtlTableWithSource source = tableService.getTableView(table.getId());
-        if (source == null || source.getMaxConcurrency() == null || source.getMaxConcurrency() <= 0) {
+        Integer maxConcurrency = maxConcurrencyByTid.get(job.getTid());
+        if (maxConcurrency == null || maxConcurrency <= 0) {
             return new JobCheck(true, null);
         }
 
         // Cluster-wide gate: source maxConcurrency bounds total concurrent pulls from the source
         // across ALL workers, so it must be checked against the cluster sum, not only this worker.
-        if (clusterSourceRunning.getOrDefault(table.getSid(), 0) >= source.getMaxConcurrency()) {
+        if (clusterSourceRunning.getOrDefault(sid, 0) >= maxConcurrency) {
             return new JobCheck(false, null);
         }
 
         int effectiveLimit = Math.max(1, Math.min(
-            (int) Math.floor(source.getMaxConcurrency() * selected.weight()),
+            (int) Math.floor(maxConcurrency * selected.weight()),
             selected.concurrentLimit()
         ));
-        int workerSrcRunning = selected.sourceRunning(table.getSid());
+        int workerSrcRunning = selected.sourceRunning(sid);
         if (workerSrcRunning >= effectiveLimit) {
             return new JobCheck(false, null);
         }
 
-        return new JobCheck(true, table.getSid());
+        return new JobCheck(true, sid);
     }
 
     /**

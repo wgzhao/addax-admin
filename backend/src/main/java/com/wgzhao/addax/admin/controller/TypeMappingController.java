@@ -4,6 +4,7 @@ import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.SysItem;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
+import com.wgzhao.addax.admin.service.DictService;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +38,7 @@ public class TypeMappingController
     private static final int TYPE_MAPPING_DICT_CODE = 2011;
 
     private final SysItemRepo sysItemRepo;
+    private final DictService dictService;
     private final AuditRecorder auditRecorder;
 
     /**
@@ -71,6 +73,7 @@ public class TypeMappingController
         SysItem saved = sysItemRepo.save(item);
         auditRecorder.success("TYPE_MAPPING_CREATED", "CONFIG", "WARNING", "TYPE_MAPPING",
             sourceType, sourceType, null, mapping);
+        dictService.notifyHiveTypeMappingChangedAfterCommit();
         return ResponseEntity.status(HttpStatus.CREATED).body(toDto(saved));
     }
 
@@ -86,6 +89,7 @@ public class TypeMappingController
         SysItem saved = sysItemRepo.save(before);
         auditRecorder.success("TYPE_MAPPING_UPDATED", "CONFIG", "WARNING", "TYPE_MAPPING",
             sourceType, sourceType, toDto(before), mapping);
+        dictService.notifyHiveTypeMappingChangedAfterCommit();
         return ResponseEntity.ok(toDto(saved));
     }
 
@@ -98,6 +102,7 @@ public class TypeMappingController
         sysItemRepo.delete(item);
         auditRecorder.success("TYPE_MAPPING_DELETED", "CONFIG", "WARNING", "TYPE_MAPPING",
             sourceType, sourceType, toDto(item), null);
+        dictService.notifyHiveTypeMappingChangedAfterCommit();
         return ResponseEntity.noContent().build();
     }
 

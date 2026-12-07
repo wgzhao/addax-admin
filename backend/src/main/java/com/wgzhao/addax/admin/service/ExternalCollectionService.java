@@ -13,6 +13,7 @@ import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
+import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,15 @@ public class ExternalCollectionService
     private final SourceAdapterRegistry sourceAdapterRegistry;
 
     public EtlTable create(ExternalCollectionCreateRequest request)
+    {
+        return create(request, null);
+    }
+
+    /**
+     * @param routes snapshot shared by the surrounding batch commit; null loads a fresh one.
+     */
+    public EtlTable create(ExternalCollectionCreateRequest request,
+        CollectionScopeService.RouteSnapshot routes)
     {
         if (request == null || request.table() == null || request.mappings() == null)
         {
@@ -84,7 +94,7 @@ public class ExternalCollectionService
         }
         validateMappings(table, preview, request.mappings());
 
-        EtlTable saved = tableService.createTable(table);
+        EtlTable saved = tableService.createTable(table, routes);
         VwEtlTableWithSource view = tableService.getTableView(saved.getId());
         if (view == null || !columnService.createTableColumns(view))
         {

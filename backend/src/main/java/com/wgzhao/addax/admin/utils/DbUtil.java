@@ -265,6 +265,42 @@ public class DbUtil
             useDatabase(conn, dbName);
             return querySqlServerTableMetas(conn);
         }
+        if (dbType.contains("postgresql")) {
+            // relkind 'r' is an ordinary table and 'p' a partitioned one; the per-table row count
+            // query used the same set, so the bulk path reports the identical rows.
+            return queryTableMetas(conn,
+                "SELECT c.relname, obj_description(c.oid), round(c.reltuples)::bigint " +
+                    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                    "WHERE n.nspname = ? AND c.relkind IN ('r','p') ORDER BY c.relname",
+                dbName);
+        }
+        if (dbType.contains("oracle")) {
+            return queryTableMetas(conn,
+                "SELECT t.TABLE_NAME, c.COMMENTS, t.NUM_ROWS FROM ALL_TABLES t " +
+                    "LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER = t.OWNER AND c.TABLE_NAME = t.TABLE_NAME " +
+                    "AND c.TABLE_TYPE = 'TABLE' WHERE t.OWNER = ? ORDER BY t.TABLE_NAME",
+                dbName);
+        }
+        if (dbType.contains("db2")) {
+            return queryTableMetas(conn,
+                "SELECT TABNAME, REMARKS, CARD FROM SYSCAT.TABLES " +
+                    "WHERE TABSCHEMA = ? AND TYPE = 'T' ORDER BY TABNAME",
+                dbName);
+        }
+        if (dbType.contains("clickhouse")) {
+            // Older servers lack system.tables.comment; falling back to the per-table path keeps
+            // listing working there instead of failing the whole query.
+            try {
+                return queryTableMetas(conn,
+                    "SELECT name, comment, total_rows FROM system.tables " +
+                        "WHERE database = ? AND engine NOT LIKE '%View%' ORDER BY name",
+                    dbName);
+            }
+            catch (SQLException e) {
+                log.debug("ClickHouse bulk table metadata failed, falling back to per-table lookups", e);
+                return null;
+            }
+        }
         return null;
     }
 

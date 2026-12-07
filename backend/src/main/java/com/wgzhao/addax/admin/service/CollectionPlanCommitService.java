@@ -45,6 +45,9 @@ public class CollectionPlanCommitService
         }
         Set<String> targets = new HashSet<>();
         List<CollectionPlanCommitResult> results = new ArrayList<>();
+        // One route snapshot for the whole batch: each item used to re-read its source's tables.
+        CollectionScopeService.RouteSnapshot routes = collectionScopeService.snapshotRoutes(
+            items.stream().map(item -> item.table().getSid()).toList());
         for (CollectionPlanCommitItem item : items)
         {
             EtlTable table = item.table();
@@ -68,8 +71,8 @@ public class CollectionPlanCommitService
             try
             {
                 results.add(table.getSchemaManagementMode() == SchemaManagementMode.EXTERNAL
-                    ? commitExternal(item)
-                    : commitManaged(item));
+                    ? commitExternal(item, routes)
+                    : commitManaged(item, routes));
             }
             catch (RuntimeException e)
             {
@@ -80,16 +83,18 @@ public class CollectionPlanCommitService
         return results;
     }
 
-    private CollectionPlanCommitResult commitExternal(CollectionPlanCommitItem item)
+    private CollectionPlanCommitResult commitExternal(CollectionPlanCommitItem item,
+        CollectionScopeService.RouteSnapshot routes)
     {
         EtlTable table = item.table();
         EtlTable saved = externalCollectionService.create(new ExternalCollectionCreateRequest(
-            table, item.mappings(), item.targetSchemaFingerprint()));
+            table, item.mappings(), item.targetSchemaFingerprint()), routes);
         return CollectionPlanCommitResult.created(saved.getId(), table.getSourceTable(),
             table.getTargetTable(), "外部目标表校验通过，采集定义已创建");
     }
 
-    private CollectionPlanCommitResult commitManaged(CollectionPlanCommitItem item)
+    private CollectionPlanCommitResult commitManaged(CollectionPlanCommitItem item,
+        CollectionScopeService.RouteSnapshot routes)
     {
         EtlTable table = item.table();
         if (!targetAdapterRegistry.resolveForTargetId(table.getTargetId()).supportsManagedSchema())
@@ -103,7 +108,7 @@ public class CollectionPlanCommitService
         {
             table.setDuration(0L);
         }
-        EtlTable saved = tableService.createTable(table);
+        EtlTable saved = tableService.createTable(table, routes);
         Long id = saved.getId();
         try
         {
