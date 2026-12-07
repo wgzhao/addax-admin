@@ -8,6 +8,7 @@ import com.mongodb.client.model.Sorts;
 import com.wgzhao.addax.admin.dto.SourceFieldMeta;
 import com.wgzhao.addax.admin.service.source.SchemaMode;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
+import com.wgzhao.addax.admin.service.source.SourceColumnNameUtil;
 import com.wgzhao.addax.admin.service.source.SourceField;
 import com.wgzhao.addax.admin.service.source.SourceRef;
 import com.wgzhao.addax.admin.service.source.SourceSchema;
@@ -27,7 +28,6 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -272,7 +272,8 @@ public class MongoSchemaInspector
             String nativeType = nativeLabel(info);
             int length = lengthFor(kind, info);
             String sourceType = sourceType(kind);
-            String targetName = uniqueTargetName(sanitize(path), usedTargetNames);
+            String targetName = SourceColumnNameUtil.uniqueTargetName(
+                SourceColumnNameUtil.sanitize(path), usedTargetNames);
             fields.add(new SourceField(path, sourceType, nativeType, length,
                 kind == Kind.DECIMAL ? 38 : length,
                 kind == Kind.DECIMAL ? 10 : 0,
@@ -515,27 +516,6 @@ public class MongoSchemaInspector
             return false;
         }
         return path.split("\\.").length <= 10;
-    }
-
-    private static String sanitize(String path)
-    {
-        String name = path.replace(".", "__").replaceAll("[^A-Za-z0-9_$]", "_");
-        if (name.isEmpty() || !Character.isLetter(name.charAt(0)) && name.charAt(0) != '_')
-        {
-            name = "_" + name;
-        }
-        return name.length() > 120 ? name.substring(0, 120) : name;
-    }
-
-    private static String uniqueTargetName(String base, Set<String> used)
-    {
-        String candidate = base;
-        int suffix = 2;
-        while (!used.add(candidate.toLowerCase(Locale.ROOT)))
-        {
-            candidate = base + "_" + suffix++;
-        }
-        return candidate;
     }
 
     private enum Kind

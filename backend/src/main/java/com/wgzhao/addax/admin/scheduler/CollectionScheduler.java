@@ -6,8 +6,6 @@ import com.wgzhao.addax.admin.repository.EtlSourceRepo;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.TaskSchedulerService;
 import com.wgzhao.addax.admin.service.TaskService;
-import jakarta.annotation.PostConstruct;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -18,30 +16,40 @@ import java.util.Optional;
 
 @Component
 @Slf4j
-@AllArgsConstructor
 public class CollectionScheduler
+    extends MasterOnlySchedulerSupport
 {
     private final TaskSchedulerService taskSchedulerService;
     private final EtlSourceRepo etlSourceRepo;
     private final TaskService taskService;
-    private final MasterElectionService electionService;
     private final CalendarService calendarService;
 
-    @PostConstruct
-    public void init()
+    public CollectionScheduler(TaskSchedulerService taskSchedulerService, EtlSourceRepo etlSourceRepo,
+        TaskService taskService, MasterElectionService electionService, CalendarService calendarService)
     {
-        electionService.onBecameMaster(() -> {
-            log.info("Became master — registering all source cron tasks");
-            rescheduleAllTasks();
-        });
-        electionService.onLostMaster(() -> {
-            log.info("Lost master — cancelling all source cron tasks");
-            cancelAllScheduledTasks();
-        });
-        // Guard against the election tick firing before this callback was registered
-        if (electionService.isMaster()) {
-            rescheduleAllTasks();
-        }
+        super(electionService);
+        this.taskSchedulerService = taskSchedulerService;
+        this.etlSourceRepo = etlSourceRepo;
+        this.taskService = taskService;
+        this.calendarService = calendarService;
+    }
+
+    @Override
+    protected String schedulerName()
+    {
+        return "source cron tasks";
+    }
+
+    @Override
+    protected void onBecameMaster()
+    {
+        rescheduleAllTasks();
+    }
+
+    @Override
+    protected void onLostMaster()
+    {
+        cancelAllScheduledTasks();
     }
 
     public void rescheduleAllTasks()

@@ -10,7 +10,7 @@ import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
-import com.wgzhao.addax.admin.service.DictService;
+import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
 import com.wgzhao.addax.admin.service.source.ColumnTypeMapping;
 import com.wgzhao.addax.admin.service.source.FilterFormat;
@@ -54,7 +54,7 @@ public class EsSourceAdapter
     private final EsSchemaInspector schemaInspector;
     private final EsTypeMapper typeMapper;
     private final EsFilterBuilder filterBuilder;
-    private final DictService dictService;
+    private final AddaxPluginLocator pluginLocator;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -407,14 +407,6 @@ public class EsSourceAdapter
 
     private Boolean readerPluginInstalled()
     {
-        try
-        {
-            Path plugin = Path.of(dictService.getAddaxHome(), "plugin", "reader", READER_PLUGIN);
-            return Files.isDirectory(plugin);
-        }
-        catch (RuntimeException e)
-        {
-            return null;
-        }
+        return pluginLocator.isReaderInstalled(READER_PLUGIN);
     }
 }

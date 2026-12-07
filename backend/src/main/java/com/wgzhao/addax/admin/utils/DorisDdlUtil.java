@@ -69,12 +69,6 @@ public final class DorisDdlUtil
         }
     }
 
-    private enum Kind
-    {
-        STRING, TEXT, INTEGER, BIGINT, SMALLINT, TINYINT, BOOLEAN,
-        DECIMAL, FLOAT, DOUBLE, DATE, TIME, TIMESTAMP, BINARY, JSON, RAW
-    }
-
     /**
      * Render a source type as the Doris spelling. Lengths above the safe varchar bound become STRING;
      * unsigned integers are widened because Doris has no unsigned types.
@@ -83,11 +77,15 @@ public final class DorisDdlUtil
     {
         String normalized = normalize(sourceType);
         boolean unsigned = normalized.contains(" unsigned");
-        Kind kind = kindOf(normalized);
+        SqlColumnKind kind = SqlColumnKind.of(normalized);
         switch (kind)
         {
             case STRING:
             {
+                if ("string".equals(SqlColumnKind.baseName(normalized)))
+                {
+                    return "string";
+                }
                 int n = length > 0 ? length : 255;
                 // 16383 four-byte characters fit in the 65533-byte VARCHAR limit; anything larger
                 // becomes STRING (Doris' unbounded text type).
@@ -129,6 +127,7 @@ public final class DorisDdlUtil
                 throw new DorisDdlException(null,
                     "Doris 没有 TIME 类型，源字段 " + sourceType + " 请映射为其他类型或改用外部表");
             case TIMESTAMP:
+            case TIMESTAMPTZ:
             {
                 // Doris DATETIME(p) keeps sub-second precision; DATETIME without it truncates.
                 int fractional = Math.max(0, Math.min(scale, 6));
@@ -587,7 +586,7 @@ public final class DorisDdlUtil
 
     private static String escapeLiteral(String value)
     {
-        return value.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim().replace("'", "''");
+        return SqlColumnKind.escapeSqlLiteral(value);
     }
 
     private static String normalize(String sourceType)
@@ -597,125 +596,5 @@ public final class DorisDdlUtil
             return "";
         }
         return sourceType.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
-    }
-
-    private static Kind kindOf(String normalized)
-    {
-        if (normalized.isEmpty())
-        {
-            return Kind.TEXT;
-        }
-        String base = normalized;
-        int paren = base.indexOf('(');
-        if (paren > 0)
-        {
-            base = base.substring(0, paren).trim();
-        }
-        base = base.replace(" unsigned", "").replace(" zerofill", "").trim();
-        switch (base)
-        {
-            case "char":
-            case "nchar":
-            case "character":
-            case "varchar":
-            case "varchar2":
-            case "nvarchar":
-            case "nvarchar2":
-            case "character varying":
-            case "char varying":
-            case "bpchar":
-            case "uuid":
-            case "uniqueidentifier":
-            case "enum":
-            case "set":
-                return Kind.STRING;
-            case "text":
-            case "tinytext":
-            case "mediumtext":
-            case "longtext":
-            case "clob":
-            case "nclob":
-            case "ntext":
-            case "longvarchar":
-            case "long varchar":
-            case "long":
-            case "string":
-                return Kind.TEXT;
-            case "int":
-            case "integer":
-            case "int4":
-            case "mediumint":
-            case "serial":
-            case "serial4":
-            case "year":
-                return Kind.INTEGER;
-            case "bigint":
-            case "int8":
-            case "largeint":
-            case "bigserial":
-            case "serial8":
-                return Kind.BIGINT;
-            case "smallint":
-            case "int2":
-            case "smallserial":
-            case "serial2":
-                return Kind.SMALLINT;
-            case "tinyint":
-            case "bit":
-                return Kind.TINYINT;
-            case "bool":
-            case "boolean":
-                return Kind.BOOLEAN;
-            case "decimal":
-            case "numeric":
-            case "number":
-            case "dec":
-            case "fixed":
-            case "money":
-            case "smallmoney":
-            case "decimalv3":
-                return Kind.DECIMAL;
-            case "float":
-            case "real":
-            case "float4":
-            case "binary_float":
-                return Kind.FLOAT;
-            case "double":
-            case "double precision":
-            case "float8":
-            case "binary_double":
-                return Kind.DOUBLE;
-            case "date":
-            case "datev2":
-                return Kind.DATE;
-            case "time":
-            case "timetz":
-            case "time without time zone":
-            case "time with time zone":
-                return Kind.TIME;
-            case "datetime":
-            case "smalldatetime":
-            case "timestamp":
-            case "timestamp without time zone":
-            case "timestamp with time zone":
-            case "timestamptz":
-            case "datetimev2":
-                return Kind.TIMESTAMP;
-            case "binary":
-            case "varbinary":
-            case "blob":
-            case "longblob":
-            case "mediumblob":
-            case "tinyblob":
-            case "bytea":
-            case "image":
-            case "raw":
-                return Kind.BINARY;
-            case "json":
-            case "jsonb":
-                return Kind.JSON;
-            default:
-                return Kind.RAW;
-        }
     }
 }

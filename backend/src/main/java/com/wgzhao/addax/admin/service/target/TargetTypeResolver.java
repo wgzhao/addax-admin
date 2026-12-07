@@ -117,37 +117,8 @@ public class TargetTypeResolver
         {
             return defaultTargetType();
         }
-        String writerKey = normalize(target.getWriterTemplateKey());
-        if ("WH".equals(writerKey))
-        {
-            return "HDFS";
-        }
-        if ("WR".equals(writerKey))
-        {
-            return "RDBMS";
-        }
-        if ("WD".equals(writerKey))
-        {
-            return "DORIS";
-        }
-        String targetType = normalize(target.getTargetType());
-        if (DORIS_TARGET_TYPES.contains(targetType))
-        {
-            return "DORIS";
-        }
-        if (HDFS_TARGET_TYPES.contains(targetType))
-        {
-            return "HDFS";
-        }
-        if (RDBMS_TARGET_TYPES.contains(targetType))
-        {
-            return "RDBMS";
-        }
-        if (!targetType.isBlank())
-        {
-            return targetType;
-        }
-        throw new ApiException(400, "目标端未配置类型: " + target.getName());
+        return resolveRoute(target.getWriterTemplateKey(), target.getTargetType(),
+            "目标端未配置类型: " + target.getName());
     }
 
     /**
@@ -181,7 +152,13 @@ public class TargetTypeResolver
 
     private String resolveRoute(RouteInfo route)
     {
-        String writerKey = normalize(route.writerTemplateKey());
+        return resolveRoute(route.writerTemplateKey(), route.targetType(),
+            "目标端 " + route.targetId() + " 未配置类型");
+    }
+
+    private String resolveRoute(String rawWriterKey, String rawTargetType, String missingTypeError)
+    {
+        String writerKey = normalize(rawWriterKey);
         if ("WH".equals(writerKey))
         {
             return "HDFS";
@@ -194,7 +171,7 @@ public class TargetTypeResolver
         {
             return "DORIS";
         }
-        String targetType = normalize(route.targetType());
+        String targetType = normalize(rawTargetType);
         if (DORIS_TARGET_TYPES.contains(targetType))
         {
             return "DORIS";
@@ -209,7 +186,7 @@ public class TargetTypeResolver
         }
         if (targetType.isBlank())
         {
-            throw new ApiException(400, "目标端 " + route.targetId() + " 未配置类型");
+            throw new ApiException(400, missingTypeError);
         }
         return targetType;
     }

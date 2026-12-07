@@ -22,15 +22,12 @@ import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.ColumnService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
-import com.wgzhao.addax.admin.service.RefreshTiming;
 import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.target.HdfsConnectionManager;
 import com.wgzhao.addax.admin.service.target.HdfsTargetSettings;
-import com.wgzhao.addax.admin.service.target.TargetAdapter;
 import com.wgzhao.addax.admin.service.target.TargetPreparationResult;
 import com.wgzhao.addax.admin.utils.FailureText;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -59,21 +56,33 @@ import static com.wgzhao.addax.admin.common.HiveType.isHiveTypeCompatible;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class HdfsTargetAdapter
-    implements TargetAdapter
+    extends AbstractTargetAdapter
 {
 
-    private final DictService dictService;
-    private final CalendarService calendarService;
     private final ColumnService columnService;
     private final ColumnMappingService columnMappingService;
-    private final EtlJourService jourService;
-    private final SystemConfigService configService;
     private final StringRedisTemplate redisTemplate;
-    private final EtlTargetRepo etlTargetRepo;
     private final HdfsConnectionManager connectionManager;
-    private final ObjectMapper objectMapper;
+
+    public HdfsTargetAdapter(
+        DictService dictService,
+        CalendarService calendarService,
+        ColumnService columnService,
+        ColumnMappingService columnMappingService,
+        EtlJourService jourService,
+        SystemConfigService configService,
+        StringRedisTemplate redisTemplate,
+        EtlTargetRepo etlTargetRepo,
+        HdfsConnectionManager connectionManager,
+        ObjectMapper objectMapper)
+    {
+        super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
+        this.columnService = columnService;
+        this.columnMappingService = columnMappingService;
+        this.redisTemplate = redisTemplate;
+        this.connectionManager = connectionManager;
+    }
 
     @Override
     public String getType()
@@ -310,24 +319,6 @@ public class HdfsTargetAdapter
     }
 
     @Override
-    public String buildWriterJob(VwEtlTableWithSource table)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
-    {
-        return buildWriterJobForDate(table, context, LocalDateTime.now());
-    }
-
-    @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
         LocalDateTime clock)
     {
@@ -517,51 +508,14 @@ public class HdfsTargetAdapter
 
     private String resolveWriterTemplate(VwEtlTableWithSource table)
     {
-        if (table != null && table.getTargetId() != null) {
-            String key = etlTargetRepo.findById(table.getTargetId())
-                .map(t -> t.getWriterTemplateKey())
-                .orElse(null);
-            if (key != null && !key.isBlank()) {
-                String tpl = dictService.getItemValue(5001, key, String.class);
-                if (tpl != null && !tpl.isBlank()) {
-                    return tpl;
-                }
+        String key = resolveWriterTemplateKey(table);
+        if (key != null && !key.isBlank()) {
+            String tpl = dictService.getItemValue(5001, key, String.class);
+            if (tpl != null && !tpl.isBlank()) {
+                return tpl;
             }
         }
         return configService.getHdfsWriterTemplate();
-    }
-
-    private void fillConnectionPlaceholders(Map<String, String> values, VwEtlTableWithSource table)
-    {
-        if (table == null || table.getTargetId() == null) {
-            return;
-        }
-        etlTargetRepo.findById(table.getTargetId()).ifPresent(target -> {
-            String config = target.getConnectConfig();
-            if (config == null || config.isBlank()) {
-                return;
-            }
-            try {
-                JsonNode node = JsonMapper.builder().build().readTree(config);
-                putIfPresent(values, "jdbcUrl", node, "url");
-                putIfPresent(values, "username", node, "username");
-                putIfPresent(values, "password", node, "password");
-            }
-            catch (Exception e) {
-                log.warn("Invalid connect_config for target {}, ignore placeholders: {}", table.getTargetId(), e.getMessage());
-            }
-        });
-    }
-
-    private void putIfPresent(Map<String, String> values, String key, JsonNode node, String nodeKey)
-    {
-        JsonNode n = node.get(nodeKey);
-        if (n != null && !n.isNull()) {
-            String v = n.asText();
-            if (v != null && !v.isBlank()) {
-                values.put(key, v);
-            }
-        }
     }
 
     /**
@@ -850,18 +804,8 @@ public class HdfsTargetAdapter
         }
     }
 
-    public Object getMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
-    {
-        long stageStart = System.nanoTime();
-        try {
-            return lookupMaxValue(table, columnName, partValue);
-        }
-        finally {
-            RefreshTiming.add(RefreshTiming.Stage.MAX_VALUE, System.nanoTime() - stageStart);
-        }
-    }
-
-    private Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
+    @Override
+    protected Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
     {
         String datePartition = TargetOptions.hdfsPartitionBindings(table.getTargetOptions()).stream()
             .filter(binding -> isDateValueType(binding.valueType()))

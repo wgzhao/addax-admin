@@ -18,16 +18,6 @@ public final class RdbmsDdlUtil
     {
     }
 
-    /**
-     * 目标列类型的规范分类。先把源类型归一到分类，再按方言渲染，避免逐方言维护交叉映射表。
-     */
-    private enum Kind
-    {
-        STRING, TEXT, INTEGER, BIGINT, SMALLINT, TINYINT, BOOLEAN,
-        DECIMAL, FLOAT, DOUBLE, DATE, TIME, TIMESTAMP, TIMESTAMPTZ,
-        BINARY, JSON, RAW
-    }
-
     private static final Pattern CHAR_LEN = Pattern.compile("^n?(?:var)?char2?\\s*\\(\\s*(\\d+)");
     private static final Pattern DECIMAL_PS = Pattern.compile("^(?:decimal|numeric)\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)");
 
@@ -250,7 +240,7 @@ public final class RdbmsDdlUtil
      */
     private static int integerRank(String typeExpr)
     {
-        switch (kindOf(typeExpr))
+        switch (SqlColumnKind.of(typeExpr))
         {
             case TINYINT:
                 return 1;
@@ -271,7 +261,7 @@ public final class RdbmsDdlUtil
      */
     private static int floatRank(String typeExpr)
     {
-        switch (kindOf(typeExpr))
+        switch (SqlColumnKind.of(typeExpr))
         {
             case FLOAT:
                 return 1;
@@ -446,7 +436,7 @@ public final class RdbmsDdlUtil
 
     public static String renderType(DbType dialect, String sourceType, int length, int precision, int scale)
     {
-        Kind kind = kindOf(sourceType);
+        SqlColumnKind kind = SqlColumnKind.of(sourceType);
         switch (kind)
         {
             case STRING:
@@ -564,61 +554,6 @@ public final class RdbmsDdlUtil
         }
     }
 
-    private static Kind kindOf(String sourceType)
-    {
-        if (sourceType == null)
-        {
-            return Kind.TEXT;
-        }
-        String t = sourceType.toLowerCase(Locale.ROOT).trim();
-        int paren = t.indexOf('(');
-        if (paren > 0)
-        {
-            t = t.substring(0, paren).trim();
-        }
-        switch (t)
-        {
-            case "char", "varchar", "varchar2", "nvarchar", "nvarchar2", "nchar", "bpchar",
-                 "character", "character varying", "string", "uuid", "uniqueidentifier":
-                return Kind.STRING;
-            case "text", "tinytext", "mediumtext", "longtext", "clob", "nclob", "ntext",
-                 "long", "longvarchar", "long varchar":
-                return Kind.TEXT;
-            case "int", "integer", "int4", "mediumint", "serial", "serial4":
-                return Kind.INTEGER;
-            case "bigint", "int8", "bigserial", "serial8":
-                return Kind.BIGINT;
-            case "smallint", "int2", "smallserial", "serial2":
-                return Kind.SMALLINT;
-            case "tinyint", "bit":
-                return Kind.TINYINT;
-            case "bool", "boolean":
-                return Kind.BOOLEAN;
-            case "decimal", "numeric", "number", "dec", "fixed", "money", "smallmoney":
-                return Kind.DECIMAL;
-            case "float", "real", "float4", "binary_float":
-                return Kind.FLOAT;
-            case "double", "double precision", "float8", "binary_double":
-                return Kind.DOUBLE;
-            case "date":
-                return Kind.DATE;
-            case "time", "timetz", "time without time zone", "time with time zone":
-                return Kind.TIME;
-            case "datetime", "smalldatetime", "timestamp", "timestamp without time zone":
-                return Kind.TIMESTAMP;
-            case "timestamptz", "timestamp with time zone":
-                return Kind.TIMESTAMPTZ;
-            case "binary", "varbinary", "blob", "longblob", "mediumblob", "tinyblob", "bytea", "image", "raw":
-                return Kind.BINARY;
-            case "json", "jsonb":
-                return Kind.JSON;
-            case "enum", "set":
-                return Kind.STRING;
-            default:
-                return Kind.RAW;
-        }
-    }
-
     private static boolean isEnumOrSet(String sourceType)
     {
         if (sourceType == null)
@@ -673,6 +608,6 @@ public final class RdbmsDdlUtil
 
     private static String normalizeComment(String comment)
     {
-        return comment.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim().replace("'", "''");
+        return SqlColumnKind.escapeSqlLiteral(comment);
     }
 }

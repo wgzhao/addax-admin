@@ -2,8 +2,6 @@ package com.wgzhao.addax.admin.scheduler;
 
 import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.service.DailyBatchService;
-import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
@@ -21,47 +19,49 @@ import java.util.concurrent.ScheduledFuture;
  */
 @Component
 @Slf4j
-@RequiredArgsConstructor
 public class DailyBatchScheduler
+    extends MasterOnlySchedulerSupport
 {
     private static final Duration TICK = Duration.ofSeconds(60);
 
     private final TaskScheduler taskScheduler;
-    private final MasterElectionService electionService;
     private final DailyBatchService batchService;
 
     private volatile ScheduledFuture<?> future;
 
-    @PostConstruct
-    public void init()
+    public DailyBatchScheduler(TaskScheduler taskScheduler, MasterElectionService electionService,
+        DailyBatchService batchService)
     {
-        electionService.onBecameMaster(this::register);
-        electionService.onLostMaster(this::cancel);
-        if (electionService.isMaster()) {
-            register();
-        }
+        super(electionService);
+        this.taskScheduler = taskScheduler;
+        this.batchService = batchService;
     }
 
-    private synchronized void register()
+    @Override
+    protected String schedulerName()
+    {
+        return "daily batch completion check";
+    }
+
+    @Override
+    protected synchronized void onBecameMaster()
     {
         if (future != null && !future.isCancelled()) {
             return;
         }
-        log.info("Became master — scheduling the daily batch completion check");
         future = taskScheduler.scheduleWithFixedDelay(this::tick, TICK);
     }
 
-    private synchronized void cancel()
+    @Override
+    protected synchronized void onLostMaster()
     {
-        if (future != null) {
-            future.cancel(false);
-            future = null;
-        }
+        cancelQuietly(future);
+        future = null;
     }
 
     private void tick()
     {
-        if (!electionService.isMaster()) {
+        if (!isMaster()) {
             return;
         }
         try {

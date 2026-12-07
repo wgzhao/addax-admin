@@ -7,6 +7,7 @@ import com.wgzhao.addax.admin.dto.SourceFieldMeta;
 import com.wgzhao.addax.admin.dto.TableMetaDto;
 import com.wgzhao.addax.admin.service.source.SchemaMode;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
+import com.wgzhao.addax.admin.service.source.SourceColumnNameUtil;
 import com.wgzhao.addax.admin.service.source.SourceField;
 import com.wgzhao.addax.admin.service.source.SourceRef;
 import com.wgzhao.addax.admin.service.source.SourceSchema;
@@ -416,7 +417,7 @@ public class EsSchemaInspector
                 "decimal".equals(portable) ? 38 : lengthFor(portable, stat),
                 "decimal".equals(portable) ? 10 : 0,
                 commentFor(nativeType), true, false,
-                uniqueTargetName(sanitize(name), usedTargetNames),
+                SourceColumnNameUtil.uniqueTargetName(SourceColumnNameUtil.sanitize(name), usedTargetNames),
                 meta(stat, samples.size())));
         }
 
@@ -441,7 +442,7 @@ public class EsSchemaInspector
                 "decimal".equals(portable) ? 38 : lengthFor(portable, stat),
                 "decimal".equals(portable) ? 10 : 0,
                 commentFor(stat.dominantLabel()), true, false,
-                uniqueTargetName(sanitize(name), usedTargetNames),
+                SourceColumnNameUtil.uniqueTargetName(SourceColumnNameUtil.sanitize(name), usedTargetNames),
                 meta(stat, samples.size())));
         }
         if (sampledOnly > 0)
@@ -692,27 +693,6 @@ public class EsSchemaInspector
             }
         }
         return true;
-    }
-
-    private static String sanitize(String name)
-    {
-        String value = name.replace(".", "__").replaceAll("[^A-Za-z0-9_$]", "_");
-        if (value.isEmpty() || (!Character.isLetter(value.charAt(0)) && value.charAt(0) != '_'))
-        {
-            value = "_" + value;
-        }
-        return value.length() > 120 ? value.substring(0, 120) : value;
-    }
-
-    private static String uniqueTargetName(String base, Set<String> used)
-    {
-        String candidate = base;
-        int suffix = 2;
-        while (!used.add(candidate.toLowerCase(Locale.ROOT)))
-        {
-            candidate = base + "_" + suffix++;
-        }
-        return candidate;
     }
 
     private static final class MappingInfo

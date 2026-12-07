@@ -2,18 +2,14 @@ package com.wgzhao.addax.admin.service.target;
 
 import com.wgzhao.addax.admin.common.DbType;
 import com.wgzhao.addax.admin.exception.ApiException;
-import com.wgzhao.addax.admin.service.DictService;
+import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -25,7 +21,6 @@ import java.util.stream.Collectors;
  */
 @Component
 @RequiredArgsConstructor
-@Slf4j
 public class RdbmsWriterPlugins
 {
     private static final Map<DbType, String> PLUGIN_BY_DIALECT;
@@ -39,10 +34,7 @@ public class RdbmsWriterPlugins
         PLUGIN_BY_DIALECT = Collections.unmodifiableMap(map);
     }
 
-    // Report a missing plugin only once per dialect to avoid log spam on every job build.
-    private final Set<DbType> warnedMissing = ConcurrentHashMap.newKeySet();
-
-    private final DictService dictService;
+    private final AddaxPluginLocator pluginLocator;
 
     public boolean isSupported(DbType dialect)
     {
@@ -76,20 +68,7 @@ public class RdbmsWriterPlugins
      */
     public void requireInstalled(DbType dialect)
     {
-        String plugin = pluginName(dialect);
-        Path home = addaxHome();
-        if (home == null || !Files.isDirectory(home))
-        {
-            // ADDAX_HOME is not visible from here (e.g. a development host); we cannot prove the plugin
-            // is missing, so leave it to the run-time warning instead of blocking target configuration.
-            return;
-        }
-        Path dir = home.resolve("plugin").resolve("writer").resolve(plugin);
-        if (!Files.isDirectory(dir))
-        {
-            throw new ApiException(400, "addax writer plugin '" + plugin + "' for dialect " + dialect
-                + " is not installed at " + dir + "; install it under ${ADDAX_HOME}/plugin/writer");
-        }
+        pluginLocator.requireWriterInstalled(pluginName(dialect), "dialect " + dialect);
     }
 
     /**
@@ -98,44 +77,10 @@ public class RdbmsWriterPlugins
      */
     public void warnIfMissing(DbType dialect)
     {
-        try
+        String plugin = dialect == null ? null : PLUGIN_BY_DIALECT.get(dialect);
+        if (plugin != null)
         {
-            String plugin = PLUGIN_BY_DIALECT.get(dialect);
-            Path dir = plugin == null ? null : pluginDir(plugin);
-            if (dir == null || Files.isDirectory(dir) || !warnedMissing.add(dialect))
-            {
-                return;
-            }
-            log.warn("addax writer plugin '{}' is mapped for dialect {} but not found at {}. "
-                + "Collection jobs will fail until the plugin is installed.", plugin, dialect, dir);
-        }
-        catch (Exception e)
-        {
-            log.debug("Failed to check addax writer plugin dir: {}", e.getMessage());
-        }
-    }
-
-    private Path pluginDir(String plugin)
-    {
-        Path home = addaxHome();
-        return home == null ? null : home.resolve("plugin").resolve("writer").resolve(plugin);
-    }
-
-    private Path addaxHome()
-    {
-        try
-        {
-            String home = dictService.getAddaxHome();
-            if (home == null || home.isBlank())
-            {
-                return null;
-            }
-            return Path.of(home);
-        }
-        catch (Exception e)
-        {
-            log.debug("Failed to resolve ADDAX_HOME: {}", e.getMessage());
-            return null;
+            pluginLocator.warnIfWriterMissing(plugin, "dialect " + dialect);
         }
     }
 }
