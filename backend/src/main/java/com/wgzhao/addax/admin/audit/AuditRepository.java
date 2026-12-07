@@ -17,7 +17,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AuditRepository
 {
-    private static final String INSERT_SQL = """
+    private static final String INSERT_COLUMNS = """
         insert into public.audit_event (
             event_id, occurred_at, request_id, actor_type, actor_username, actor_roles, session_id,
             action, category, severity, resource_type, resource_id, resource_name, outcome,
@@ -27,8 +27,9 @@ public class AuditRepository
             ?, ?, ?, ?, ?, cast(? as jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cast(? as inet), ?,
             ?, cast(? as jsonb), cast(? as jsonb), cast(? as jsonb), ?, ?, cast(? as jsonb)
         )
-        returning id
         """;
+
+    private static final String INSERT_SQL = INSERT_COLUMNS + " returning id";
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -36,12 +37,29 @@ public class AuditRepository
 
     public long insert(AuditEventData event)
     {
+        Long id = jdbcTemplate.queryForObject(INSERT_SQL, Long.class, bindArgs(event));
+        return id == null ? -1 : id;
+    }
+
+    /**
+     * Batched variant of {@link #insert}. The async audit path writes bursts of rejected tokens and
+     * denials; one round trip per batch keeps them from consuming a pooled connection per event.
+     */
+    public int[] insertBatch(List<AuditEventData> events)
+    {
+        List<Object[]> batch = new ArrayList<>(events.size());
+        for (AuditEventData event : events) {
+            batch.add(bindArgs(event));
+        }
+        return jdbcTemplate.batchUpdate(INSERT_COLUMNS, batch);
+    }
+
+    private Object[] bindArgs(AuditEventData event)
+    {
         JsonNode before = sanitizer.sanitize(event.beforeData());
         JsonNode after = sanitizer.sanitize(event.afterData());
         JsonNode changedFields = sanitizer.changedFields(before, after);
-        Long id = jdbcTemplate.queryForObject(
-            INSERT_SQL,
-            Long.class,
+        return new Object[] {
             event.eventId(),
             event.occurredAt(),
             event.requestId(),
@@ -67,8 +85,7 @@ public class AuditRepository
             trimTo(event.errorCode(), 64),
             trimTo(sanitizer.sanitizeText(event.errorMessage()), 1000),
             json(sanitizer.sanitize(event.metadata() == null ? java.util.Map.of() : event.metadata()))
-        );
-        return id == null ? -1 : id;
+        };
     }
 
     public PageResponse<AuditEventDto> search(AuditQuery query)

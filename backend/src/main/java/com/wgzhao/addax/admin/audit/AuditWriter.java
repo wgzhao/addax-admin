@@ -5,6 +5,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 @Service
 @RequiredArgsConstructor
 public class AuditWriter
@@ -12,8 +14,8 @@ public class AuditWriter
     private final AuditRepository auditRepository;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void write(AuditEventData event)
+    public void writeBatch(List<AuditEventData> events)
     {
-        auditRepository.insert(event);
+        auditRepository.insertBatch(events);
     }
 }

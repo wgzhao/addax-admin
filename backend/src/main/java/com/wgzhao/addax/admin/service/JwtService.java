@@ -3,6 +3,7 @@ package com.wgzhao.addax.admin.service;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.UnsupportedJwtException;
@@ -36,6 +37,12 @@ public class JwtService
     private final SecretKey key;
 
     /**
+     * Parsers are immutable and thread-safe in jjwt; building one per request costs an HMAC key
+     * validation and allocation on the hottest path in the app.
+     */
+    private final JwtParser parser;
+
+    /**
      * 令牌过期时间（毫秒）
      */
     @Value("${jwt.expiration}")
@@ -44,6 +51,7 @@ public class JwtService
     public JwtService(@Value("${jwt.secret}") String secret) {
         // secret is a raw ASCII string; derive key bytes via UTF-8 encoding
         this.key = Keys.hmacShaKeyFor(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        this.parser = Jwts.parser().verifyWith(key).build();
     }
 
     /**
@@ -187,12 +195,14 @@ public class JwtService
      * 提取JWT中的账号版本。旧 token 没有该 claim 时按 0 处理，升级期间不会强制所有人重新登录；
      * 账号版本一旦自增，旧 token 就会被拒绝。
      *
-     * @param token JWT令牌
-     * @return 账号版本
+     * <p>Reads from claims the caller already parsed. Authentication runs on every request, so it
+     * must not pay for a second signature verification just to read one field.
+     *
+     * @param claims 已解析的声明
+     * @return 账号版本，缺失或非法时为 0
      */
-    public int extractAuthVersion(String token)
+    public int authVersion(Claims claims)
     {
-        Claims claims = extractClaim(token, Function.identity());
         if (claims == null) {
             return 0;
         }
@@ -244,11 +254,8 @@ public class JwtService
      */
     public Claims parseTokenClaims(String jwtToken)
     {
-        return Jwts.parser()
-            .verifyWith(key)
-            .build()
-            .parseSignedClaims(jwtToken)
-            .getPayload();
+        log.trace("Verifying and parsing JWT claims");
+        return parser.parseSignedClaims(jwtToken).getPayload();
     }
 
     /**

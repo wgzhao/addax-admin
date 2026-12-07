@@ -94,7 +94,7 @@ public class JwtFilter
             writeUnauthorized(response, state == null ? "账号不存在" : "账号已被禁用");
             return;
         }
-        if (jwtService.extractAuthVersion(token) != state.authVersion()) {
+        if (jwtService.authVersion(claims) != state.authVersion()) {
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",
                 "API", null, request.getRequestURI(), null, "ACCOUNT_CHANGED", null,
                 Map.of("reason", "auth_version_changed"));
