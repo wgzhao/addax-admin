@@ -4,10 +4,13 @@ import com.wgzhao.addax.admin.common.CalendarType;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.SysItem;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
@@ -28,7 +31,7 @@ import static com.wgzhao.addax.admin.common.Constants.shortSdf;
  * 包含参数获取、类型转换、业务日期计算、Hive 类型映射等功能。
  */
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Slf4j
 public class DictService
 {
@@ -169,8 +172,19 @@ public class DictService
     private static final java.util.regex.Pattern PLACEHOLDER =
         java.util.regex.Pattern.compile("\\$\\{([^{}]+)}");
 
+    private static final long HIVE_TYPE_MAPPING_TTL_MS = 60_000;
+    private static final String REDIS_CONFIG_CHANNEL = "system:config:reload";
+    private static final int HIVE_TYPE_MAPPING_DICT_CODE = 2011;
+
     private final SysItemRepo sysItemRepo;
     private final ObjectMapper objectMapper;
+    private final StringRedisTemplate redisTemplate;
+
+    // Column discovery asks for the same mapping once per column, so an uncached read turns a
+    // 50-column table into 50 identical queries. Edits invalidate locally and broadcast; the TTL
+    // is only the safety net for a lost pub/sub message.
+    private volatile Map<String, String> hiveTypeMappingCache;
+    private volatile long hiveTypeMappingLoadedAt;
 
     /**
      * 获取切日时间（如未配置则返回默认值）
@@ -422,10 +436,64 @@ public class DictService
      */
     public Map<String, String> getHiveTypeMapping()
     {
-        return sysItemRepo.getHiveTypeItems().stream()
+        Map<String, String> cached = hiveTypeMappingCache;
+        if (cached != null && System.currentTimeMillis() - hiveTypeMappingLoadedAt < HIVE_TYPE_MAPPING_TTL_MS)
+        {
+            return cached;
+        }
+        Map<String, String> loaded = sysItemRepo.getHiveTypeItems().stream()
             .collect(java.util.stream.Collectors.toMap(
                 SysItem::getItemKey,
                 SysItem::getItemValue));
+        hiveTypeMappingCache = loaded;
+        hiveTypeMappingLoadedAt = System.currentTimeMillis();
+        return loaded;
+    }
+
+    /**
+     * Drop the local mapping cache. Called on an edit and on the cross-node reload event.
+     */
+    public void invalidateHiveTypeMapping()
+    {
+        hiveTypeMappingCache = null;
+    }
+
+    /**
+     * Invalidate locally and tell the other nodes to do the same, so an edit made through one node
+     * is visible to column discovery running on another.
+     */
+    public void notifyHiveTypeMappingChanged()
+    {
+        invalidateHiveTypeMapping();
+        try
+        {
+            redisTemplate.convertAndSend(REDIS_CONFIG_CHANNEL, "TYPE_MAPPING");
+        }
+        catch (Exception e)
+        {
+            log.warn("Failed to broadcast the type mapping reload event: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Notify only after the surrounding transaction commits, so a reader that reacts to the event
+     * sees the new rows instead of caching the pre-commit mapping for a whole TTL.
+     */
+    public void notifyHiveTypeMappingChangedAfterCommit()
+    {
+        if (!TransactionSynchronizationManager.isSynchronizationActive())
+        {
+            notifyHiveTypeMappingChanged();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization()
+        {
+            @Override
+            public void afterCommit()
+            {
+                notifyHiveTypeMappingChanged();
+            }
+        });
     }
 
     // SysItem CRUD
@@ -443,7 +511,12 @@ public class DictService
      */
     public SysItem saveItem(SysItem item)
     {
-        return sysItemRepo.save(item);
+        SysItem saved = sysItemRepo.save(item);
+        if (item != null && item.getDictCode() != null && item.getDictCode() == HIVE_TYPE_MAPPING_DICT_CODE)
+        {
+            invalidateHiveTypeMapping();
+        }
+        return saved;
     }
 
     public Map<String, Object> getSysConfig()

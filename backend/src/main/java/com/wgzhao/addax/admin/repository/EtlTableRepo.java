@@ -21,6 +21,54 @@ public interface EtlTableRepo
     List<EtlTable> findByTargetId(Long targetId);
 
     /**
+     * Route conflict fields without hydrating the entity: the {@code @Formula} columns would
+     * otherwise re-evaluate a correlated subquery for every row read during a batch create.
+     */
+    interface RouteRow
+    {
+        Long getId();
+
+        Integer getSid();
+
+        String getSourceDb();
+
+        String getSourceTable();
+
+        String getTargetDb();
+
+        String getTargetTable();
+
+        Long getTargetId();
+
+        java.time.LocalDateTime getRetiredAt();
+
+        String getRetiredBy();
+    }
+
+    @Query("""
+            select t.id as id, t.sid as sid, t.sourceDb as sourceDb, t.sourceTable as sourceTable,
+                   t.targetDb as targetDb, t.targetTable as targetTable, t.targetId as targetId,
+                   t.retiredAt as retiredAt, t.retiredBy as retiredBy
+              from EtlTable t
+             where t.sid in :sids
+        """)
+    List<RouteRow> findRouteRowsBySids(@Param("sids") List<Integer> sids);
+
+    /**
+     * Dispatch only needs the table id → source id pair per pending job; the entity would drag in
+     * both formula columns for every candidate.
+     */
+    interface TableSid
+    {
+        Long getId();
+
+        Integer getSid();
+    }
+
+    @Query("select t.id as id, t.sid as sid from EtlTable t where t.id in :ids")
+    List<TableSid> findTableSidsByIds(@Param("ids") List<Long> ids);
+
+    /**
      * Rows the startup backfill still has to key. A null target cannot be keyed; the schema migration
      * fills it from the default target before this runs.
      */

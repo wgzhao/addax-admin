@@ -233,6 +233,17 @@ public class CollectionPlanPreviewService
         List<TargetContractReport.Finding> findings)
     {
         boolean doris = DorisTargetAdapter.TYPE.equalsIgnoreCase(adapter.getType());
+        // Resolve source/target facts once per preview: doing it inside the per-column mapping made
+        // a 50-column preview issue 50 identical source and target lookups.
+        SourceAdapter sourceAdapter = resolveSourceAdapter(request);
+        boolean nonRdbmsSource = sourceAdapter != null
+            && !SourceAdapterRegistry.RDBMS_TYPE.equals(sourceAdapter.getType());
+        // Doris plans from its own type set and a Hive target fed by an RDBMS source reads the
+        // dictionary, so the target lookup is only needed on the other branches.
+        DbType dialect = DorisTargetAdapter.TYPE.equalsIgnoreCase(adapter.getType()) ? null
+            : (nonRdbmsSource || adapter.getFamily() != TargetFamily.HDFS)
+                ? targetDialect(request.targetId()) : null;
+        Map<String, String> hiveMapping = dictService.getHiveTypeMapping();
         List<CollectionPlanPreview.PlannedTargetColumn> columns = new ArrayList<>();
         int ordinal = 0;
         for (SourceColumnMetadata source : sourceColumns)
@@ -245,7 +256,8 @@ public class CollectionPlanPreviewService
             String targetName = source.suggestedTargetName() == null || source.suggestedTargetName().isBlank()
                 ? source.name() : source.suggestedTargetName();
             columns.add(new CollectionPlanPreview.PlannedTargetColumn(
-                targetName, source.name(), targetType(request, adapter, source, findings),
+                targetName, source.name(),
+                targetType(request, adapter, source, findings, sourceAdapter, dialect, hiveMapping),
                 source.nullable(), primaryKey, source.comment(), "SOURCE", ++ordinal));
         }
         if (adapter.getFamily() == TargetFamily.RDBMS)
@@ -262,18 +274,20 @@ public class CollectionPlanPreviewService
         return columns;
     }
 
-    private String targetType(CollectionSchemaPreviewRequest request, TargetAdapter adapter,
-        SourceColumnMetadata source, List<TargetContractReport.Finding> findings)
+    private SourceAdapter resolveSourceAdapter(CollectionSchemaPreviewRequest request)
     {
-        SourceAdapter sourceAdapter = null;
-        if (request.sourceId() != null)
+        if (request.sourceId() == null)
         {
-            EtlSource etlSource = sourceRepo.findById(request.sourceId()).orElse(null);
-            if (etlSource != null)
-            {
-                sourceAdapter = sourceAdapterRegistry.resolve(etlSource);
-            }
+            return null;
         }
+        EtlSource etlSource = sourceRepo.findById(request.sourceId()).orElse(null);
+        return etlSource == null ? null : sourceAdapterRegistry.resolve(etlSource);
+    }
+
+    private String targetType(CollectionSchemaPreviewRequest request, TargetAdapter adapter,
+        SourceColumnMetadata source, List<TargetContractReport.Finding> findings,
+        SourceAdapter sourceAdapter, DbType dialect, Map<String, String> hiveMapping)
+    {
         if (DorisTargetAdapter.TYPE.equalsIgnoreCase(adapter.getType()))
         {
             // Doris has its own type set; the MySQL-compatible URL must not pick MySQL spellings
@@ -313,16 +327,15 @@ public class CollectionPlanPreviewService
                 source.nullable(), source.primaryKey(), source.suggestedTargetName(),
                 source.sourceMeta());
             ColumnTypeMapping mapping = sourceAdapter.mapColumnType(field, family,
-                targetDialect(request.targetId()), TypePurpose.PLANNED_DDL);
+                dialect, TypePurpose.PLANNED_DDL);
             return mapping.targetTypeFull();
         }
         if (adapter.getFamily() != TargetFamily.HDFS)
         {
-            return RdbmsDdlUtil.renderType(targetDialect(request.targetId()), source.type(),
+            return RdbmsDdlUtil.renderType(dialect, source.type(),
                 source.size(), source.precision() == null ? source.size() : source.precision(),
                 source.scale() == null ? 0 : source.scale());
         }
-        Map<String, String> hiveMapping = dictService.getHiveTypeMapping();
         String mapped = hiveMapping.getOrDefault(source.type().toLowerCase(Locale.ROOT), "string");
         if ("decimal".equalsIgnoreCase(mapped))
         {

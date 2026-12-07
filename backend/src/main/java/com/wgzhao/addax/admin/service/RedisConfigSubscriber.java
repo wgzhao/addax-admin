@@ -18,6 +18,7 @@ public class RedisConfigSubscriber
 {
     private static final String REDIS_CONFIG_CHANNEL = "system:config:reload";
     private final RedisMessageListenerContainer listenerContainer;
+    private final DictService dictService;
 
     @PostConstruct
     public void subscribe()
@@ -32,6 +33,9 @@ public class RedisConfigSubscriber
         try {
             String body = new String(message.getBody());
             log.info("Received config reload notification from redis: {}", body);
+            // Every config reload may carry a type-mapping edit; dropping the cached mapping on
+            // each event is cheap and keeps the nodes consistent without another channel.
+            dictService.invalidateHiveTypeMapping();
         }
         catch (Exception e) {
             log.error("Failed to handle config reload message", e);
