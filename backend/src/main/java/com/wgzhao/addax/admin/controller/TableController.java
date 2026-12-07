@@ -567,7 +567,6 @@ public class TableController
      * @return 无内容响应（202 Accepted）或 400 当 mode 非法
      */
     @PostMapping("/actions/refresh")
-    @Transactional
     public ResponseEntity<Void> refreshAllTableResources(@RequestParam(value = "mode", defaultValue = "need") String mode)
     {
         if (!mode.equals("all") && !mode.equals("need")) {
@@ -592,7 +591,6 @@ public class TableController
      * @return 任务结果
      */
     @PostMapping("/{tableId}/actions/refresh")
-    @Transactional
     public ResponseEntity<TaskResultDto> refreshTableResources(@PathVariable long tableId)
     {
         authzService.requireTableOperate(tableId);

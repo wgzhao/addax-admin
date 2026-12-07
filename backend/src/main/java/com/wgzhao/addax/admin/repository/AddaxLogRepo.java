@@ -1,6 +1,7 @@
 package com.wgzhao.addax.admin.repository;
 
 import com.wgzhao.addax.admin.dto.AddaxLogDto;
+import com.wgzhao.addax.admin.dto.AddaxLogSummaryDto;
 import com.wgzhao.addax.admin.model.AddaxLog;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,15 +33,23 @@ public interface AddaxLogRepo
     @Query("select a.tid from AddaxLog a where a.id = :id")
     Long findTidById(@Param("id") Long id);
 
-    // 按 id 倒序分页查询 AddaxLog 实体
-    Page<AddaxLog> findAllByOrderByIdDesc(Pageable pageable);
+    // Summary projections: the big log text would otherwise be hydrated for every listed row.
+    @Query("""
+        select new com.wgzhao.addax.admin.dto.AddaxLogSummaryDto(
+            a.id, a.tid, a.executionId, a.runAt, a.runDate)
+        from AddaxLog a
+        order by a.id desc
+        """)
+    Page<AddaxLogSummaryDto> findSummaryByOrderByIdDesc(Pageable pageable);
 
     @Query("""
-        select a from AddaxLog a
+        select new com.wgzhao.addax.admin.dto.AddaxLogSummaryDto(
+            a.id, a.tid, a.executionId, a.runAt, a.runDate)
+        from AddaxLog a
         where a.tid in (select t.id from EtlTable t where t.sid in :sourceIds)
         order by a.id desc
         """)
-    Page<AddaxLog> findBySourceIds(@Param("sourceIds") Collection<Integer> sourceIds, Pageable pageable);
+    Page<AddaxLogSummaryDto> findSummaryBySourceIds(@Param("sourceIds") Collection<Integer> sourceIds, Pageable pageable);
 
     @Modifying
     @Query("delete from AddaxLog a where a.runDate < :before")

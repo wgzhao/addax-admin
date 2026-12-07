@@ -229,7 +229,6 @@ public class SourceController
      * @return 是否连接成功
      */
     @PostMapping("/test-connect")
-    @Transactional
     public ResponseEntity<Boolean> testConnect(@RequestBody DbConnectDto payload)
     {
         if (payload.sourceId() != null) {
