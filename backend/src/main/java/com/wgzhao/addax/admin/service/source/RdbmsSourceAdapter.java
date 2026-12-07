@@ -25,6 +25,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -113,11 +114,33 @@ public class RdbmsSourceAdapter implements SourceAdapter
             {
                 throw new SourceAccessException("无法连接采集源数据库", true);
             }
-            try (ResultSet catalogs = connection.getMetaData().getCatalogs())
+            if (DbUtil.getDbType(source.url()) == DbType.ORACLE)
             {
-                while (catalogs.next())
+                // Oracle has no catalogs: getCatalogs() answers zero rows and the picker would stay
+                // empty. A collection namespace is the schema (ALL_TABLES.OWNER), so list the
+                // schemas that own tables plus the login schema, which may still be empty.
+                try (Statement st = connection.createStatement();
+                    ResultSet schemas = st.executeQuery("""
+                        select username from all_users
+                         where username = sys_context('USERENV', 'CURRENT_SCHEMA')
+                            or username in (select distinct owner from all_tables)
+                         order by username
+                        """))
                 {
-                    result.add(catalogs.getString(1));
+                    while (schemas.next())
+                    {
+                        result.add(schemas.getString(1));
+                    }
+                }
+            }
+            else
+            {
+                try (ResultSet catalogs = connection.getMetaData().getCatalogs())
+                {
+                    while (catalogs.next())
+                    {
+                        result.add(catalogs.getString(1));
+                    }
                 }
             }
         }
@@ -192,6 +215,9 @@ public class RdbmsSourceAdapter implements SourceAdapter
                 yield db != null && !db.equalsIgnoreCase(catalogName) ? db : "public";
             }
             case SQLSERVER -> "dbo";
+            // Oracle's JDBC catalog is null; the selected namespace is the schema (OWNER). Without
+            // it a table name present in two schemas reads the wrong columns.
+            case ORACLE -> db;
             default -> null;
         };
         Set<String> primaryKeys = new HashSet<>();
@@ -220,6 +246,12 @@ public class RdbmsSourceAdapter implements SourceAdapter
         {
             catalog = db;
             schema = null;
+        }
+        if (DbUtil.getDbType(source.url()) == DbType.ORACLE)
+        {
+            // Oracle identifies a table by schema, not catalog; getSchema() is only the login user.
+            catalog = null;
+            schema = db == null || db.isBlank() ? connection.getSchema() : db;
         }
         return readColumns(connection.getMetaData().getColumns(catalog, schema, tableName, null),
             Set.of(), false);
