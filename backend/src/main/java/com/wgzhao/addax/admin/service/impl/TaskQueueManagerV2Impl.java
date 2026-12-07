@@ -46,8 +46,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -66,7 +64,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -165,13 +162,20 @@ public class TaskQueueManagerV2Impl
     private static final JobRunLease.Settings LEASE_SETTINGS =
         new JobRunLease.Settings(DEFAULT_LEASE_SECONDS, RENEW_INTERVAL_SECONDS, RENEW_FAILURE_TOLERANCE);
 
-    private final ExecutorService workerPool = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "etl-worker");
+    // Workers block on process IO for minutes at a time; one virtual thread per job keeps a burst of
+    // concurrent runs cheap without capping the pool below the queue's own concurrency limit.
+    private final ExecutorService workerPool = Executors.newThreadPerTaskExecutor(
+        Thread.ofVirtual().name("etl-worker-", 0).factory());
+    // Dispatch runs on its own scheduled pool. Lease recovery and the heartbeat must never queue
+    // behind a slow dispatch query: heartbeat delay makes the master believe a healthy worker is
+    // gone, and a delayed sweep leaves dead claims occupying queue rows.
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread t = new Thread(r, "etl-dispatch");
         t.setDaemon(true);
         return t;
     });
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(3, r -> {
-        Thread t = new Thread(r, "etl-scheduler");
+    private final ScheduledExecutorService maintenanceScheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread t = new Thread(r, "etl-maintenance");
         t.setDaemon(true);
         return t;
     });
@@ -205,7 +209,6 @@ public class TaskQueueManagerV2Impl
         return t;
     });
 
-    private volatile Future<?> listenFuture;
     private volatile ScheduledFuture<?> pollFuture;
     private volatile ScheduledFuture<?> recoverFuture;
     private volatile ScheduledFuture<?> heartbeatFuture;
@@ -232,7 +235,7 @@ public class TaskQueueManagerV2Impl
             // receiving DB claims it never executes (see 0-receiver check in masterDispatch),
             // stranding jobs for the whole provisional lease — retry until the listener is added.
             log.error("Failed to subscribe to task assignment channel, retrying every 30s");
-            subscriptionRetryFuture = scheduler.scheduleWithFixedDelay(() -> {
+            subscriptionRetryFuture = maintenanceScheduler.scheduleWithFixedDelay(() -> {
                 if (!running) return;
                 if (subscribeToAssignmentChannel() && subscriptionRetryFuture != null) {
                     subscriptionRetryFuture.cancel(false);
@@ -304,16 +307,15 @@ public class TaskQueueManagerV2Impl
 
     private void submitScheduledTasks()
     {
-        listenFuture = scheduler.submit(this::listenLoop);
         pollFuture = scheduler.scheduleWithFixedDelay(this::pollAndDispatch, 1, DEFAULT_POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
-        recoverFuture = scheduler.scheduleWithFixedDelay(this::recoverLeases,
+        recoverFuture = maintenanceScheduler.scheduleWithFixedDelay(this::recoverLeases,
             LEASE_SWEEP_INTERVAL_SECONDS, LEASE_SWEEP_INTERVAL_SECONDS, TimeUnit.SECONDS);
-        heartbeatFuture = scheduler.scheduleWithFixedDelay(heartbeatService::publishHeartbeat, 2, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        heartbeatFuture = maintenanceScheduler.scheduleWithFixedDelay(heartbeatService::publishHeartbeat,
+            2, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
     private void cancelScheduledTasks()
     {
-        if (listenFuture != null) listenFuture.cancel(true);
         if (pollFuture != null) pollFuture.cancel(false);
         if (recoverFuture != null) recoverFuture.cancel(false);
         if (heartbeatFuture != null) heartbeatFuture.cancel(false);
@@ -397,42 +399,6 @@ public class TaskQueueManagerV2Impl
             log.error("scanAndEnqueueEtlTasks failed", e);
             alertService.sendToWeComRobot("扫描采集任务失败: " + e.getMessage());
         }
-    }
-
-    private void listenLoop()
-    {
-        try (Connection conn = Objects.requireNonNull(jdbcTemplate.getDataSource()).getConnection();
-            java.sql.Statement stmt = conn.createStatement()) {
-            conn.setAutoCommit(true);
-            stmt.execute("LISTEN etl_jobs");
-            log.info("LISTEN on channel etl_jobs started");
-            org.postgresql.PGConnection pgConn = conn.unwrap(org.postgresql.PGConnection.class);
-            while (running) {
-                try {
-                    stmt.execute("SELECT 1");
-                    org.postgresql.PGNotification[] notes = pgConn.getNotifications();
-                    if (notes != null && notes.length > 0) {
-                        log.debug("Received {} DB notifications", notes.length);
-                        for (org.postgresql.PGNotification ignored : notes) {
-                            triggerDispatchAsync();
-                        }
-                    }
-                    TimeUnit.MILLISECONDS.sleep(500);
-                }
-                catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-                catch (SQLException se) {
-                    log.warn("LISTEN loop SQL error, will retry", se);
-                    TimeUnit.SECONDS.sleep(2);
-                }
-            }
-        }
-        catch (Exception e) {
-            log.error("LISTEN listener exited with error", e);
-        }
-        log.info("LISTEN listener stopped");
     }
 
     private void pollAndDispatch()
@@ -1442,6 +1408,7 @@ public class TaskQueueManagerV2Impl
         running = false;
         heartbeatService.removeHeartbeat();
         scheduler.shutdownNow();
+        maintenanceScheduler.shutdownNow();
         workerPool.shutdownNow();
         // Interrupted workers must finish writing their terminal state before Spring closes the
         // EntityManagerFactory. Otherwise the failure write is fenced, the execution row is left

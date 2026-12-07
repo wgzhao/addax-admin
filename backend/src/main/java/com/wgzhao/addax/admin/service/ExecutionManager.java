@@ -43,11 +43,8 @@ public class ExecutionManager
     // Kill requests are executed off the shared RedisMessageListenerContainer dispatch thread:
     // killing a process tree can take tens of seconds (up to 1.2s per descendant, twice), which
     // would otherwise stall delivery of task-assignment messages on the same container.
-    private final ExecutorService killExecutor = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "etl-killer");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService killExecutor = Executors.newThreadPerTaskExecutor(
+        Thread.ofVirtual().name("etl-killer-", 0).factory());
 
     @PostConstruct
     public void subscribe()

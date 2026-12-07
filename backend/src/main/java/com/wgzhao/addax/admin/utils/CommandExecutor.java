@@ -77,15 +77,15 @@ public class CommandExecutor
             log.info("Started process pid={} cmd={}", pid, command);
 
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            Thread collector = new Thread(() -> {
+            // This thread only blocks on a pipe; a virtual thread keeps it off the carrier pool so a
+            // long addax run does not pin a platform thread for the whole collection.
+            Thread collector = Thread.ofVirtual().name("cmd-out-collector").start(() -> {
                 try (InputStream in = process.getInputStream()) {
                     in.transferTo(buffer);
                 }
                 catch (IOException ignored) {
                 }
-            }, "cmd-out-collector");
-            collector.setDaemon(true);
-            collector.start();
+            });
 
             boolean finished;
             while (true) {
