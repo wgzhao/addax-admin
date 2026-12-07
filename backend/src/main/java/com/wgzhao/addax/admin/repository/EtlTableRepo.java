@@ -231,19 +231,6 @@ public interface EtlTableRepo
     List<EtlTable> findRunnableInheritedTasksBySource(@Param("sid") int sid);
 
     /**
-     * 查询“表级覆盖调度”的可运行任务（表 startAt 等于指定时间点）
-     */
-    @Query("""
-            SELECT t FROM EtlTable t JOIN EtlSource s on t.sid = s.id
-            WHERE s.enabled = true
-              AND t.retiredAt is null
-              AND t.startAt = :startAt
-              AND t.status = 'N'
-              AND t.retryCnt > 0
-        """)
-    List<EtlTable> findRunnableOverrideTasksByStartAt(@Param("startAt") LocalTime startAt);
-
-    /**
      * 查询“表级覆盖调度”的可运行任务（表 startAt 落在指定时间窗口内，闭区间）。
      */
     @Query("""

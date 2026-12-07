@@ -14,8 +14,6 @@ public interface TaskQueueManager
 
     void stopQueueMonitor();
 
-    void restartQueueMonitor();
-
     boolean addTaskToQueue(EtlTable etlTable);
 
     boolean addTaskToQueue(long tableId);

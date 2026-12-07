@@ -1,6 +1,5 @@
 package com.wgzhao.addax.admin.service.impl;
 
-import cn.hutool.core.date.DateUtil;
 import tools.jackson.databind.ObjectMapper;
 import com.wgzhao.addax.admin.common.Constants;
 import com.wgzhao.addax.admin.common.FailureStage;
@@ -81,7 +80,6 @@ import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 
@@ -145,7 +143,6 @@ public class TaskQueueManagerV2Impl
     private final TargetAdapterRegistry targetAdapterRegistry;
     private final TargetContractService targetContractService;
     private final EtlJobQueueService jobQueueService;
-    private final JdbcTemplate jdbcTemplate;
     private final ExecutionManager executionManager;
     private final UserNotificationService userNotificationService;
     private final ObjectMapper objectMapper;
@@ -1148,7 +1145,7 @@ public class TaskQueueManagerV2Impl
 
             File tempFile;
             try {
-                String curDate = DateUtil.date().toDateStr();
+                String curDate = LocalDate.now().toString();
                 // app.home falls back to the working directory so container deployments that only
                 // set the working directory still get a writable job/lease home.
                 String appHome = System.getProperty("app.home", System.getProperty("user.dir"));
@@ -1434,16 +1431,6 @@ public class TaskQueueManagerV2Impl
     {
         running = false;
         cancelScheduledTasks();
-    }
-
-    @Override
-    public void restartQueueMonitor()
-    {
-        stopQueueMonitor();
-        try { Thread.sleep(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        running = true;
-        submitScheduledTasks();
-        flushDeferredEnqueues();
     }
 
     @Override

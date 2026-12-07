@@ -11,9 +11,6 @@ import java.util.List;
 public interface EtlSourceRepo
     extends JpaRepository<EtlSource, Integer>
 {
-
-    Integer countByEnabled(boolean b);
-
     List<EtlSource> findByEnabled(boolean b);
 
     List<EtlSource> findByIdIn(Collection<Integer> ids);

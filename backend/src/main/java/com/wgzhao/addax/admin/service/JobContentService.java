@@ -92,29 +92,6 @@ public class JobContentService
     }
 
     /**
-     * Generate addax job JSON for a specific date, used by fillback.
-     * Unlike {@link #getJobContent(long)} which returns a pre-generated template,
-     * this method regenerates the template in-memory using the target date
-     * for all date-dependent values (partition paths, WHERE conditions, dynamic table names).
-     * {@code biz_*} follows the target date; {@code curr_*} is the clock at generation time.
-     * The result is NOT persisted to etl_job table.
-     *
-     * @param tid        table ID
-     * @param targetDate the fillback target date
-     * @return generated job JSON, or null if table not found
-     */
-    public String getJobContentForDate(long tid, LocalDate targetDate)
-    {
-        VwEtlTableWithSource etlTable = vwEtlTableWithSourceRepo.findById(tid).orElse(null);
-        if (etlTable == null) {
-            log.warn("Table view not found for fillback template generation, tid={}", tid);
-            return null;
-        }
-        RunDateContext context = calendarService.contextForRun(etlTable.getCalendar(), targetDate);
-        return buildJob(etlTable, context, LocalDateTime.now(), targetDate, false);
-    }
-
-    /**
      * Render a job for an explicit run context. A normal regeneration passes {@code persist=true} so
      * the cache records the date it was built for; a fillback passes {@code false} so a historical
      * run can never overwrite the template for the current period.

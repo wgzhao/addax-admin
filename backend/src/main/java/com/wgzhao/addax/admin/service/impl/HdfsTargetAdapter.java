@@ -356,7 +356,7 @@ public class HdfsTargetAdapter
         values.put("enableKerberos", String.valueOf(settings.enableKerberos()));
         values.put("hadoopConfig", settings.hadoopConfig().toString());
         fillConnectionPlaceholders(values, table);
-        values.put("column", resolveColumnPlaceholder(template, table));
+        values.put("column", getHdfsWriteColumns(table));
         values.putAll(configService.getDateValues(context, clock));
 
         Path hdfsPath = Paths.get(settings.hdfsPrefix(), table.getTargetDb(), table.getTargetTable());
@@ -1010,32 +1010,6 @@ public class HdfsTargetAdapter
         catch (JacksonException e) {
             throw new RuntimeException("column 转换为 JSON 失败", e);
         }
-    }
-
-    private String getRdbmsWriteColumns(VwEtlTableWithSource table)
-    {
-        List<String> columns = new ArrayList<>();
-        for (ColumnMappingService.ResolvedColumnMapping mapping : columnMappingService.resolve(table.getId())) {
-            String columnName = mapping.targetColumnName();
-            if (columnName == null || columnName.isBlank()) {
-                continue;
-            }
-            columns.add("\"" + columnName + "\"");
-        }
-        return String.join(", ", columns);
-    }
-
-    /**
-     * 根据模板中 column 占位符的使用方式自动选择列格式：
-     * - 若模板使用 [ ${column} ]，返回 "col1","col2" 这样的列名列表（RDBMS writer 常用）
-     * - 否则返回 HDFS writer 所需的对象数组 JSON
-     */
-    private String resolveColumnPlaceholder(String template, VwEtlTableWithSource table)
-    {
-        if (template != null && template.matches("(?s).*\\[\\s*\\$\\{column}\\s*].*")) {
-            return getRdbmsWriteColumns(table);
-        }
-        return getHdfsWriteColumns(table);
     }
 
     // minimal column struct from DESCRIBE output

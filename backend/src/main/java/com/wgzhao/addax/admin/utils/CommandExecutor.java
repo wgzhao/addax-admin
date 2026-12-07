@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -31,21 +30,7 @@ public class CommandExecutor
     }
 
     /**
-     * Start a process for the given shell command and return the Process object.
-     */
-    public static Process startProcess(String command)
-        throws IOException
-    {
-        boolean isWindows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
-        List<String> cmd = isWindows ? List.of("cmd.exe", "/c", command) : List.of("bash", "-c", command);
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.redirectErrorStream(true);
-        return pb.start();
-    }
-
-    /**
      * Wait for an already started process and collect output, supporting timeout.
-     * Returns TaskResultDto similar to executeWithResult.
      */
     public static TaskResultDto waitForProcessWithResult(Process process, long timeoutSeconds, String command)
     {
@@ -146,21 +131,6 @@ public class CommandExecutor
             long duration = (System.currentTimeMillis() - startAt) / 1000;
             log.error("execute command failed: {}", command, e);
             return TaskResultDto.failure(e.getMessage(), duration);
-        }
-    }
-
-    /**
-     * 可设置超时的执行方法。保留兼容性实现（内部直接启动并等待）。
-     */
-    public static TaskResultDto executeWithResult(String command, long timeoutSeconds)
-    {
-        try {
-            Process p = startProcess(command);
-            return waitForProcessWithResult(p, timeoutSeconds, command);
-        }
-        catch (IOException e) {
-            log.error("execute command failed: {}", command, e);
-            return TaskResultDto.failure(e.getMessage(), 0);
         }
     }
 }

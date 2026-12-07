@@ -274,57 +274,6 @@ public class DbUtil
         return DbType.RDBMS;
     }
 
-    @Deprecated
-    public static String getColumnComment(Connection conn, String dbName, String tableName, String columnName)
-    {
-        try {
-            String dbType = conn.getMetaData().getDatabaseProductName().toLowerCase();
-            String sql = null;
-            if (dbType.contains("mysql")) {
-                sql = "SELECT COLUMN_COMMENT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?";
-            }
-            else if (dbType.contains("postgresql")) {
-                sql = "SELECT pgd.description FROM pg_catalog.pg_description pgd " +
-                    "JOIN pg_catalog.pg_class c ON c.oid = pgd.objoid " +
-                    "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = pgd.objsubid " +
-                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
-                    "WHERE n.nspname = ? AND c.relname = ? AND a.attname = ?";
-            }
-            else if (dbType.contains("oracle")) {
-                sql = "SELECT COMMENTS FROM ALL_COL_COMMENTS WHERE OWNER=? AND TABLE_NAME=? AND COLUMN_NAME=?";
-            }
-            else if (dbType.contains("microsoft sql server") || dbType.contains("sql server")) {
-                sql = "SELECT CAST(value AS VARCHAR) FROM fn_listextendedproperty ('MS_Description', 'schema', ?, 'table', ?, 'column', ?)";
-            }
-            else if (dbType.contains("db2")) {
-                sql = "SELECT REMARKS FROM SYSCAT.COLUMNS WHERE TABSCHEMA=? AND TABNAME=? AND COLNAME=?";
-            }
-            else if (dbType.contains("clickhouse")) {
-                // ClickHouse 通过 system.columns 提供列注释
-                sql = "SELECT comment FROM system.columns WHERE database=? AND table=? AND name=?";
-            }
-            else {
-                return "";
-            }
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, dbName);
-                ps.setString(2, tableName);
-                ps.setString(3, columnName);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        String result = rs.getString(1);
-                        return result == null ? "" : result;
-                    }
-                }
-            }
-        }
-        catch (SQLException e) {
-            log.warn("getColumnComment error", e);
-            return "";
-        }
-        return "";
-    }
-
     /**
      * Read all table names and comments in one query instead of one round trip per table.
      *
@@ -520,51 +469,6 @@ public class DbUtil
             return "";
         }
         return "";
-    }
-
-    // 获取表注释的另外一种实现
-    @Deprecated
-    public static String getTableCommentAlt(Connection connection, String url, String dbName, String tableName)
-    {
-        String result = null;
-        String sql = null;
-        // MySQL: information_schema.tables
-        if (url.startsWith("jdbc:mysql")) {
-            sql = "SELECT TABLE_COMMENT FROM information_schema.tables WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
-        }
-        // PostgreSQL: pg_class + pg_namespace + obj_description
-        else if (url.startsWith("jdbc:postgresql")) {
-            sql = """
-                SELECT obj_description(c.oid) AS comment
-                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.relkind='r' AND n.nspname=? AND c.relname = ?
-                """;
-        }
-        // Oracle: ALL_TAB_COMMENTS（含 owner）
-        else if (url.startsWith("jdbc:oracle")) {
-            sql = "SELECT COMMENTS FROM ALL_TAB_COMMENTS WHERE TABLE_TYPE='TABLE' AND OWNER=? AND TABLE_NAME=?";
-        }
-        // SQL Server: sys.tables + sys.schemas + sys.extended_properties('MS_Description')
-        else if (url.startsWith("jdbc:sqlserver")) {
-            sql = """
-                SELECT CAST(ep.value AS NVARCHAR(4000)) AS comment
-                FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
-                LEFT JOIN sys.extended_properties ep ON ep.major_id = t.object_id
-                WHERE ep.minor_id = 0 AND ep.class=1 AND ep.name='MS_Description'
-                AND s.name=? AND t.name=?
-                """;
-        }
-        if (sql == null) {
-            return result;
-        }
-        try (var ps = connection.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                result = Optional.ofNullable(rs.getString(1)).orElse("");
-            }
-        }
-        catch (SQLException ignore) {
-        }
-        return result;
     }
 
     /**
