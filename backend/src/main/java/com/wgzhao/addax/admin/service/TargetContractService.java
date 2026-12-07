@@ -184,6 +184,15 @@ public class TargetContractService
 
     public String fingerprint(TargetTableMetadata metadata)
     {
+        return computeFingerprint(metadata);
+    }
+
+    /**
+     * Single source of truth for target table schema fingerprints, shared by contract validation
+     * and preview so partition-column exclusion cannot drift between the two.
+     */
+    public static String computeFingerprint(TargetTableMetadata metadata)
+    {
         StringBuilder canonical = new StringBuilder();
         canonical.append(metadata.exists()).append('|');
         Set<String> partitions = partitionNames(metadata);
@@ -309,19 +318,19 @@ public class TargetContractService
         return value == null ? "" : value.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
-    private String key(String value)
+    private static String key(String value)
     {
         return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
-    private Set<String> partitionNames(TargetTableMetadata metadata)
+    private static Set<String> partitionNames(TargetTableMetadata metadata)
     {
         return metadata.partitions().stream()
             .map(partition -> key(partition.name()))
             .collect(Collectors.toSet());
     }
 
-    private String sha256(String value)
+    private static String sha256(String value)
     {
         try
         {

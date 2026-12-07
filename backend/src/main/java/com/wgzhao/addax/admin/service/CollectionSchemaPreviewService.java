@@ -194,7 +194,7 @@ public class CollectionSchemaPreviewService
             suggestions,
             List.copyOf(unmatchedSources),
             List.copyOf(unmatchedTargets),
-            new TargetContractServiceFingerprint().fingerprint(target),
+            TargetContractService.computeFingerprint(target),
             request.targetOptions(),
             findings);
     }
@@ -289,35 +289,5 @@ public class CollectionSchemaPreviewService
         tools.jackson.databind.JsonNode value =
             targetOptions.path("rdbms").path("businessDateColumn");
         return value.isTextual() && !value.asText().isBlank() ? value.asText().trim() : null;
-    }
-
-    /**
-     * Keep fingerprint calculation in one place without exposing it through a stateful service call.
-     */
-    private static class TargetContractServiceFingerprint
-    {
-        private String fingerprint(TargetTableMetadata metadata)
-        {
-            StringBuilder canonical = new StringBuilder();
-            canonical.append(metadata.exists()).append('|');
-            metadata.columns().stream()
-                .sorted((a, b) -> Integer.compare(a.ordinal(), b.ordinal()))
-                .forEach(c -> canonical.append(c.name()).append(':').append(c.type()).append(':')
-                    .append(c.size()).append(':').append(c.scale()).append(':').append(c.nullable())
-                    .append(':').append(c.defaultValue()).append(':').append(c.autoIncrement()).append('|'));
-            metadata.partitions().forEach(p -> canonical.append("p:").append(p.name()).append(':')
-                .append(p.type()).append('|'));
-            metadata.primaryKeys().stream().sorted().forEach(k -> canonical.append("pk:").append(k).append('|'));
-            metadata.uniqueKeys().stream().sorted().forEach(k -> canonical.append("uk:").append(k).append('|'));
-            try
-            {
-                return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(canonical.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            }
-            catch (java.security.NoSuchAlgorithmException e)
-            {
-                throw new IllegalStateException("SHA-256 is unavailable", e);
-            }
-        }
     }
 }

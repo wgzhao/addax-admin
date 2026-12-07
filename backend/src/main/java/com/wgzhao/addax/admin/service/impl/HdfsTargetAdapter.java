@@ -38,7 +38,6 @@ import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.text.MessageFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -137,6 +136,67 @@ public class HdfsTargetAdapter
         }
         String c = v.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
         return c.replace("'", "''");
+    }
+
+    private static String escapeIdentifier(String identifier)
+    {
+        return identifier == null ? "" : identifier.replace("`", "``");
+    }
+
+    private static String escapeSqlLiteral(String value)
+    {
+        return value == null ? "" : value.replace("'", "''");
+    }
+
+    /**
+     * Build Hive CREATE DATABASE DDL without MessageFormat so quotes, braces and nulls in user
+     * metadata cannot break the statement.
+     */
+    static String buildCreateDbSql(String targetDb, String hdfsPrefix)
+    {
+        return String.format("create database if not exists `%s` location '%s/%s'",
+            escapeIdentifier(targetDb), escapeSqlLiteral(hdfsPrefix), escapeSqlLiteral(targetDb));
+    }
+
+    /**
+     * Build Hive CREATE EXTERNAL TABLE DDL with properly escaped table comments and identifiers.
+     */
+    static String buildCreateTableSql(String targetDb, String targetTable, List<String> hiveColumns,
+        String tblComment, List<TargetOptions.HdfsPartitionBinding> bindings,
+        String storageFormat, String hdfsPrefix, String compressFormat)
+    {
+        String dbId = escapeIdentifier(targetDb);
+        String tableId = escapeIdentifier(targetTable);
+        String columnsSql = String.join(",\n", hiveColumns);
+        String comment = normalizeComment(tblComment);
+        String location = escapeSqlLiteral(hdfsPrefix) + "/" + escapeSqlLiteral(targetDb)
+            + "/" + escapeSqlLiteral(targetTable);
+        String compress = escapeSqlLiteral(compressFormat);
+
+        if (bindings != null && !bindings.isEmpty()) {
+            String partitionDdl = bindings.stream()
+                .map(binding -> "`" + escapeIdentifier(binding.name()) + "` string")
+                .collect(java.util.stream.Collectors.joining(", "));
+            return String.format("""
+                    create external table if not exists `%s`.`%s` (
+                    %s
+                    ) comment '%s'
+                    partitioned by ( %s )
+                     stored as %s
+                     location '%s'
+                     tblproperties ('external.table.purge'='true', 'discover.partitions'='true', 'orc.compress'='%s', 'snappy.compress'='%s')
+                    """,
+                dbId, tableId, columnsSql, comment, partitionDdl, storageFormat, location, compress, compress);
+        }
+        return String.format("""
+                create external table if not exists `%s`.`%s` (
+                %s
+                ) comment '%s'
+                 stored as %s
+                 location '%s'
+                 tblproperties ('external.table.purge'='true', 'orc.compress'='%s', 'snappy.compress'='%s')
+                """,
+            dbId, tableId, columnsSql, comment, storageFormat, location, compress, compress);
     }
 
     private EtlTarget targetFor(VwEtlTableWithSource table)
@@ -535,44 +595,12 @@ public class HdfsTargetAdapter
         String compressFormat = effectiveCompressFormat(etlTable, settings);
         List<String> hiveColumns = columnService.getHiveColumnsAsDDL(etlTable.getId());
 
-        String createDbSql = MessageFormat.format("create database if not exists `{0}` location ''{1}/{0}''",
-            etlTable.getTargetDb(), hdfsPrefix);
-
         List<TargetOptions.HdfsPartitionBinding> bindings =
             TargetOptions.hdfsPartitionBindings(etlTable.getTargetOptions());
-        boolean isPartitioned = !bindings.isEmpty();
-        String partitionDdl = bindings.stream()
-            .map(binding -> "`" + binding.name().replace("`", "``") + "` string")
-            .collect(java.util.stream.Collectors.joining(", "));
-
-        String createTableSql;
-        if (isPartitioned) {
-            // 分区表
-            createTableSql = MessageFormat.format("""
-                    create external table if not exists `{0}`.`{1}` (
-                    {2}
-                    ) comment ''{3}''
-                    partitioned by ( {4} )
-                     stored as {5}
-                     location ''{6}/{0}/{1}''
-                     tblproperties (''external.table.purge''=''true'', ''discover.partitions''=''true'', ''orc.compress''=''{7}'', ''snappy.compress''=''{7}'')
-                    """,
-                etlTable.getTargetDb(), etlTable.getTargetTable(), String.join(",\n", hiveColumns), etlTable.getTblComment(),
-                partitionDdl, storageFormat, hdfsPrefix, compressFormat);
-        }
-        else {
-            // 非分区表
-            createTableSql = MessageFormat.format("""
-                    create external table if not exists `{0}`.`{1}` (
-                    {2}
-                    ) comment ''{3}''
-                     stored as {4}
-                     location ''{5}/{0}/{1}''
-                     tblproperties (''external.table.purge''=''true'', ''orc.compress''=''{6}'', ''snappy.compress''=''{6}'')
-                    """,
-                etlTable.getTargetDb(), etlTable.getTargetTable(), String.join(",\n", hiveColumns), etlTable.getTblComment(),
-                storageFormat, hdfsPrefix, compressFormat);
-        }
+        String createDbSql = buildCreateDbSql(etlTable.getTargetDb(), hdfsPrefix);
+        String createTableSql = buildCreateTableSql(
+            etlTable.getTargetDb(), etlTable.getTargetTable(), hiveColumns, etlTable.getTblComment(),
+            bindings, storageFormat, hdfsPrefix, compressFormat);
 
         log.info("create table sql:\n{}", createTableSql);
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, createTableSql);

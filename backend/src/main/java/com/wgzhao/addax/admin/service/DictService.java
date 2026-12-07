@@ -18,6 +18,7 @@ import java.time.LocalTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -220,19 +221,20 @@ public class DictService
      */
     public String getBizDate()
     {
-        LocalTime localTime = LocalTime.now();
-        String curDate;
-        if (localTime.isAfter(getSwitchTimeAsTime()) && localTime.isBefore(LocalTime.of(23, 59))) {
-            curDate = LocalDate.now().plusDays(1).format(shortSdf);
-        }
-        else {
-            curDate = LocalDate.now().format(shortSdf);
-        }
+        String curDate = computeBizDateCursor(LocalDate.now(), LocalTime.now(), getSwitchTimeAsTime())
+            .format(shortSdf);
         // The global business date keeps its historical meaning (derived from the trade-date dictionary)
         // so upgrading adds the per-source calendar without moving the anchor existing deployments,
         // dashboards and cached templates were built on.
         String res = sysItemRepo.findLastCalendarDateBefore(CalendarType.TRADE_DAY.getDictCode(), curDate);
         return res == null ? curDate : res;
+    }
+
+    static LocalDate computeBizDateCursor(LocalDate today, LocalTime now, LocalTime switchTime)
+    {
+        // Any time on or after switchTime stays in the post-switch period through 23:59:59;
+        // an upper cap at 23:59 caused a one-day rollback during the last minute of the day.
+        return !now.isBefore(switchTime) ? today.plusDays(1) : today;
     }
 
     /**
@@ -531,8 +533,9 @@ public class DictService
     {
         for (Map.Entry<String, Object> entry : payload.entrySet()) {
             findSystemItem(1000, entry.getKey()).ifPresent(item -> {
-                if (item.getItemValue() != entry.getValue()) {
-                    item.setItemValue(entry.getValue().toString());
+                String newValue = entry.getValue() == null ? null : entry.getValue().toString();
+                if (!Objects.equals(item.getItemValue(), newValue)) {
+                    item.setItemValue(newValue);
                     saveItem(item);
                 }
             });

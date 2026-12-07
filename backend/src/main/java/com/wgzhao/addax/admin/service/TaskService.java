@@ -314,7 +314,7 @@ public class TaskService
         Map<String, Object> status = queueManager.getQueueStatus();
 
         return String.format("队列已重置，清空了 %d 个任务，重新扫描后队列大小: %s",
-            clearedCount, status.get("queueSize"));
+            clearedCount, status.getOrDefault("pendingInDatabase", 0));
     }
 
     public TaskResultDto submitTask(long tableId)

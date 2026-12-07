@@ -179,9 +179,9 @@ public class CalendarService
      */
     LocalDate businessDate(CalendarType type, LocalTime switchTime, LocalDate today, LocalTime now)
     {
-        LocalDate cursor = now.isAfter(switchTime) && now.isBefore(LocalTime.of(23, 59))
-            ? today.plusDays(1)
-            : today;
+        // LocalTime is bounded by 23:59:59.999999999, so any time on or after switchTime belongs
+        // to the post-switch period (including 23:59:00-23:59:59); midnight naturally resets to 00:00.
+        LocalDate cursor = !now.isBefore(switchTime) ? today.plusDays(1) : today;
         return previousBusinessDay(type, cursor);
     }
 

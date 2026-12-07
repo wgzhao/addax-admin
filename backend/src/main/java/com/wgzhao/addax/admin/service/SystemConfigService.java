@@ -111,12 +111,15 @@ public class SystemConfigService
     public String getBizDate()
     {
         try {
-            return redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "BIZ_DATE");
+            String value = redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "BIZ_DATE");
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
         }
         catch (Exception e) {
             log.warn("Failed to read BIZ_DATE from redis: {}", e.getMessage());
-            return dictService.getBizDate();
         }
+        return dictService.getBizDate();
     }
 
     public LocalDate getBizDateAsDate()
@@ -136,12 +139,15 @@ public class SystemConfigService
     public String getSwitchTime()
     {
         try {
-            return redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "SWITCH_TIME");
+            String value = redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "SWITCH_TIME");
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
         }
         catch (Exception e) {
             log.warn("Failed to read SWITCH_TIME from redis: {}", e.getMessage());
-            return dictService.getSwitchTime();
         }
+        return dictService.getSwitchTime();
     }
 
     public LocalTime getSwitchTimeAsTime()
