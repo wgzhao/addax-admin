@@ -23,7 +23,7 @@ import java.util.UUID;
 public class AuditRecorder
 {
     private final AuditRepository auditRepository;
-    private final AuditWriter auditWriter;
+    private final AuditAsyncWriter auditAsyncWriter;
 
     @Value("${HOSTNAME:${spring.application.name:addax-admin}}")
     private String nodeId;
@@ -193,10 +193,12 @@ public class AuditRecorder
     private void recordIndependently(AuditEventCommand command)
     {
         try {
-            auditWriter.write(toData(command, command.getOutcome()));
+            // The request context (actor, client address, request id) must be captured on the
+            // caller's thread; only the insert is moved off it.
+            auditAsyncWriter.enqueue(toData(command, command.getOutcome()));
         }
         catch (Exception ex) {
-            log.error("Failed to persist independent audit event {}", command.getAction(), ex);
+            log.error("Failed to enqueue independent audit event {}", command.getAction(), ex);
         }
     }
 

@@ -127,6 +127,9 @@ public class UserAdminService
             "update users set display_name = ?, email = ?, remark = ?, password_changed_at = now() " +
             "where username = ?",
             displayName, email, remark, username);
+        // A negative cache entry from a token issued for an earlier same-named account must not
+        // outlive the re-creation.
+        userAuthStateService.invalidateAfterCommit(username);
         return toUserAdminDto(username);
     }
 
@@ -247,6 +250,7 @@ public class UserAdminService
         }
 
         manager.deleteUser(normalizedUsername);
+        userAuthStateService.invalidateAfterCommit(normalizedUsername);
     }
 
     @Transactional
