@@ -9,6 +9,7 @@ import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.repository.EtlStatisticRepo;
+import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.JobReportTokenService;
 import com.wgzhao.addax.admin.service.impl.HdfsTargetAdapter;
@@ -72,6 +73,7 @@ public class TargetHealthCheckService
     private final TargetAdapterRegistry adapterRegistry;
     private final HdfsTargetAdapter hdfsTargetAdapter;
     private final DictService dictService;
+    private final AddaxPluginLocator pluginLocator;
     private final EtlStatisticRepo etlStatisticRepo;
     private final ObjectMapper objectMapper;
     private final JobReportTokenService jobReportTokenService;
@@ -171,10 +173,10 @@ public class TargetHealthCheckService
 
     private AddaxCheckItem checkWriterPlugin()
     {
-        Path homeDir = Path.of(dictService.getAddaxHome());
-        boolean homeOk = Files.isDirectory(homeDir) && Files.isExecutable(homeDir);
-        Path writerPlugin = homeDir.resolve("plugin").resolve("writer").resolve("hdfswriter");
-        boolean pluginOk = homeOk && Files.isDirectory(writerPlugin);
+        Path homeDir = pluginLocator.addaxHome();
+        boolean homeOk = homeDir != null && Files.isDirectory(homeDir) && Files.isExecutable(homeDir);
+        Path writerPlugin = pluginLocator.writerPluginDir("hdfswriter");
+        boolean pluginOk = homeOk && writerPlugin != null && Files.isDirectory(writerPlugin);
         return item("writerPlugin", pluginOk ? "ok" : (homeOk ? "fail" : "skip"),
             pluginOk ? "插件目录存在: " + writerPlugin
                 : homeOk ? "未找到插件目录: " + writerPlugin : "Addax 程序目录不可用，跳过插件检查",
@@ -183,9 +185,10 @@ public class TargetHealthCheckService
 
     private boolean addaxRuntimeReady()
     {
-        Path homeDir = Path.of(dictService.getAddaxHome());
-        return Files.isDirectory(homeDir) && Files.isExecutable(homeDir)
-            && Files.isDirectory(homeDir.resolve("plugin").resolve("writer").resolve("hdfswriter"));
+        Path homeDir = pluginLocator.addaxHome();
+        Path writerPlugin = pluginLocator.writerPluginDir("hdfswriter");
+        return homeDir != null && Files.isDirectory(homeDir) && Files.isExecutable(homeDir)
+            && writerPlugin != null && Files.isDirectory(writerPlugin);
     }
 
     private AddaxCheckItem checkWriterTemplate(EtlTarget target)

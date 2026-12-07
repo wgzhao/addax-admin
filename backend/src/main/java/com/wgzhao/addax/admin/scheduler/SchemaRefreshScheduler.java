@@ -6,10 +6,7 @@ import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.TaskService;
-import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.DisposableBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
@@ -24,15 +21,13 @@ import java.util.concurrent.ScheduledFuture;
  */
 @Component
 @Slf4j
-@RequiredArgsConstructor
 public class SchemaRefreshScheduler
-    implements DisposableBean
+    extends MasterOnlySchedulerSupport
 {
     private final TaskScheduler taskScheduler;
     private final DictService dictService;
     private final SystemConfigService configService;
     private final TaskService taskService;
-    private final MasterElectionService electionService;
     private final StringRedisTemplate stringRedisTemplate;
 
     private volatile ScheduledFuture<?> scheduledFuture;
@@ -40,23 +35,35 @@ public class SchemaRefreshScheduler
     // (each attempt stops/restarts the queue monitor cluster-wide).
     private volatile boolean retryScheduled;
 
-    @PostConstruct
-    public void init()
+    public SchemaRefreshScheduler(TaskScheduler taskScheduler, DictService dictService,
+        SystemConfigService configService, TaskService taskService, MasterElectionService electionService,
+        StringRedisTemplate stringRedisTemplate)
     {
-        electionService.onBecameMaster(() -> {
-            log.info("Became master — registering schema refresh cron");
-            scheduleInternal();
-            maybeCatchUpRefresh();
-        });
-        electionService.onLostMaster(() -> {
-            log.info("Lost master — cancelling schema refresh cron");
-            cancelInternal();
-        });
-        // Guard against election tick firing before this @PostConstruct runs
-        if (electionService.isMaster()) {
-            scheduleInternal();
-            maybeCatchUpRefresh();
-        }
+        super(electionService);
+        this.taskScheduler = taskScheduler;
+        this.dictService = dictService;
+        this.configService = configService;
+        this.taskService = taskService;
+        this.stringRedisTemplate = stringRedisTemplate;
+    }
+
+    @Override
+    protected String schedulerName()
+    {
+        return "schema refresh cron";
+    }
+
+    @Override
+    protected void onBecameMaster()
+    {
+        scheduleInternal();
+        maybeCatchUpRefresh();
+    }
+
+    @Override
+    protected void onLostMaster()
+    {
+        cancelInternal();
     }
 
     private synchronized void scheduleInternal()
@@ -84,11 +91,8 @@ public class SchemaRefreshScheduler
 
     private void cancelInternal()
     {
-        ScheduledFuture<?> future = this.scheduledFuture;
-        if (future != null) {
-            future.cancel(false);
-            this.scheduledFuture = null;
-        }
+        cancelQuietly(this.scheduledFuture);
+        this.scheduledFuture = null;
     }
 
     private String toCron(LocalTime time)
@@ -170,11 +174,5 @@ public class SchemaRefreshScheduler
         catch (Exception e) {
             log.warn("Schema refresh catch-up check failed", e);
         }
-    }
-
-    @Override
-    public void destroy()
-    {
-        cancelInternal();
     }
 }

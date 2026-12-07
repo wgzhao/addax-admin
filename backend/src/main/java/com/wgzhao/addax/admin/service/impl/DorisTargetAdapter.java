@@ -13,12 +13,12 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.JdbcConnectionManager;
-import com.wgzhao.addax.admin.service.RefreshTiming;
 import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
@@ -29,7 +29,6 @@ import com.wgzhao.addax.admin.service.target.DorisTargetSettings;
 import com.wgzhao.addax.admin.service.target.JdbcTargetSupport;
 import com.wgzhao.addax.admin.service.target.JdbcTargetSupport.ColumnMeta;
 import com.wgzhao.addax.admin.service.target.JdbcTargetSupport.ConnectInfo;
-import com.wgzhao.addax.admin.service.target.TargetAdapter;
 import com.wgzhao.addax.admin.service.target.TargetPreparationResult;
 import com.wgzhao.addax.admin.utils.DbUtil;
 import com.wgzhao.addax.admin.utils.DorisDdlUtil;
@@ -37,19 +36,15 @@ import com.wgzhao.addax.admin.utils.DorisDdlUtil.DorisDdlException;
 import com.wgzhao.addax.admin.utils.DorisDdlUtil.PlannedColumn;
 import com.wgzhao.addax.admin.utils.DorisDdlUtil.TablePlan;
 import com.wgzhao.addax.admin.utils.RdbmsDdlUtil;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.StringSubstitutor;
 import org.springframework.stereotype.Service;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -60,10 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
-
-import static com.wgzhao.addax.admin.common.Constants.DELETED_PLACEHOLDER_PREFIX;
 
 /**
  * Doris target adapter.
@@ -80,27 +72,40 @@ import static com.wgzhao.addax.admin.common.Constants.DELETED_PLACEHOLDER_PREFIX
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class DorisTargetAdapter
-    implements TargetAdapter
+    extends AbstractTargetAdapter
 {
     public static final String TYPE = "DORIS";
     public static final String WRITER_TEMPLATE_KEY = "wD";
     public static final String WRITER_PLUGIN = "doriswriter";
     private static final String BUSINESS_DATE_COMMENT = "业务日期";
 
-    private final EtlTargetRepo etlTargetRepo;
-    private final DictService dictService;
-    private final CalendarService calendarService;
     private final ColumnMappingService columnMappingService;
-    private final SystemConfigService configService;
-    private final ObjectMapper objectMapper;
-    private final EtlJourService jourService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
     private final JdbcConnectionManager jdbcConnectionManager;
+    private final AddaxPluginLocator pluginLocator;
 
-    private final AtomicBoolean pluginMissingWarned = new AtomicBoolean();
+    public DorisTargetAdapter(
+        EtlTargetRepo etlTargetRepo,
+        DictService dictService,
+        CalendarService calendarService,
+        ColumnMappingService columnMappingService,
+        SystemConfigService configService,
+        ObjectMapper objectMapper,
+        EtlJourService jourService,
+        SourceAdapterRegistry sourceAdapterRegistry,
+        JdbcTargetSupport jdbcTargetSupport,
+        JdbcConnectionManager jdbcConnectionManager,
+        AddaxPluginLocator pluginLocator)
+    {
+        super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
+        this.columnMappingService = columnMappingService;
+        this.sourceAdapterRegistry = sourceAdapterRegistry;
+        this.jdbcTargetSupport = jdbcTargetSupport;
+        this.jdbcConnectionManager = jdbcConnectionManager;
+        this.pluginLocator = pluginLocator;
+    }
 
     @Override
     public String getType()
@@ -124,7 +129,8 @@ public class DorisTargetAdapter
     public void validateForSave(EtlTarget target)
     {
         settings(target).requireWritable(target == null ? null : target.getName());
-        requirePluginInstalled(target);
+        pluginLocator.requireWriterInstalled(WRITER_PLUGIN,
+            target == null ? null : "target " + target.getName());
     }
 
     @Override
@@ -358,7 +364,7 @@ public class DorisTargetAdapter
             ColumnMeta cur = current.get(key);
             if (cur == null)
             {
-                executeDdl(c, etlTable, DorisDdlUtil.addColumn(tableRef,
+                executeAlterDdl(c, etlTable, DorisDdlUtil.addColumn(tableRef,
                     DorisDdlUtil.columnDefinition(name, column.type(), false, column.comment())));
                 continue;
             }
@@ -391,7 +397,7 @@ public class DorisTargetAdapter
                     + column.type() + "；Doris 不支持该自动变更，请人工处理");
                 continue;
             }
-            executeDdl(c, etlTable, DorisDdlUtil.modifyColumn(tableRef, name, column.type()));
+            executeAlterDdl(c, etlTable, DorisDdlUtil.modifyColumn(tableRef, name, column.type()));
         }
         return true;
     }
@@ -423,45 +429,12 @@ public class DorisTargetAdapter
         }
     }
 
-    private void executeDdl(Connection conn, VwEtlTableWithSource etlTable, String ddl)
-    {
-        EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, ddl);
-        try (Statement stmt = conn.createStatement())
-        {
-            log.info("apply doris alter: {}", ddl);
-            stmt.execute(ddl);
-            jourService.successJour(jour);
-        }
-        catch (SQLException e)
-        {
-            log.error("Failed to apply Doris alter for {}.{}: {}", etlTable.getTargetDb(),
-                etlTable.getTargetTable(), ddl, e);
-            jourService.failJour(jour, e.getMessage());
-            warnTarget(etlTable, "Doris 目标表变更失败 " + ddl + ": " + e.getMessage());
-        }
-    }
-
     private boolean failPlanning(VwEtlTableWithSource etlTable, String reason)
     {
         EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, "-- " + reason);
         jourService.failJour(jour, reason);
         log.warn("Doris target table {}: {}", etlTable.getId(), reason);
         return false;
-    }
-
-    private void warnTarget(VwEtlTableWithSource etlTable, String message)
-    {
-        log.warn("Doris target table {}: {}", etlTable.getId(), message);
-    }
-
-    private String activeName(EtlColumn column)
-    {
-        String name = column.getColumnName();
-        if (name != null && name.startsWith(DELETED_PLACEHOLDER_PREFIX))
-        {
-            return name.substring(DELETED_PLACEHOLDER_PREFIX.length());
-        }
-        return name;
     }
 
     @Override
@@ -489,17 +462,9 @@ public class DorisTargetAdapter
             }
             Map<String, ColumnMeta> described = describeColumns(
                 connection, etlTable.getTargetDb(), etlTable.getTargetTable());
-            List<TargetTableMetadata.TargetColumn> columns = new ArrayList<>();
-            int ordinal = 0;
-            for (ColumnMeta meta : described.values())
-            {
-                columns.add(new TargetTableMetadata.TargetColumn(
-                    meta.name(), meta.typeName(), meta.size(), meta.scale(), meta.nullable(),
-                    meta.defaultValue(), meta.autoIncrement(), ++ordinal));
-            }
             // Doris key models (DUPLICATE/UNIQUE/AGGREGATE) are not exposed as JDBC primary/unique
             // constraints. The external contract does not require them; an empty set is honest.
-            return new TargetTableMetadata(true, columns, List.of(), Set.of(), Set.of());
+            return new TargetTableMetadata(true, toTargetColumns(described), List.of(), Set.of(), Set.of());
         }
         catch (SQLException e)
         {
@@ -509,18 +474,7 @@ public class DorisTargetAdapter
     }
 
     @Override
-    public Object getMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
-    {
-        long stageStart = System.nanoTime();
-        try {
-            return lookupMaxValue(table, columnName, partValue);
-        }
-        finally {
-            RefreshTiming.add(RefreshTiming.Stage.MAX_VALUE, System.nanoTime() - stageStart);
-        }
-    }
-
-    private Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
+    protected Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
     {
         if (table == null || columnName == null || columnName.isBlank()
             || table.getTargetDb() == null || table.getTargetDb().isBlank())
@@ -553,24 +507,6 @@ public class DorisTargetAdapter
     }
 
     @Override
-    public String buildWriterJob(VwEtlTableWithSource table)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
-    {
-        return buildWriterJobForDate(table, context, LocalDateTime.now());
-    }
-
-    @Override
     public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context,
         LocalDateTime clock)
     {
@@ -584,7 +520,7 @@ public class DorisTargetAdapter
         }
         DorisTargetSettings settings = settings(target);
         settings.requireWritable(target.getName());
-        warnIfPluginMissing();
+        pluginLocator.warnIfWriterMissing(WRITER_PLUGIN, "Doris");
         if (table.getTargetDb() == null || table.getTargetDb().isBlank())
         {
             throw new ApiException(400, "Doris 目标端必须指定目标库: 采集表 " + table.getId());
@@ -732,57 +668,6 @@ public class DorisTargetAdapter
     private DorisTargetSettings settings(EtlTarget target)
     {
         return DorisTargetSettings.from(target, objectMapper);
-    }
-
-    private void requirePluginInstalled(EtlTarget target)
-    {
-        Path dir = pluginDir();
-        if (dir == null)
-        {
-            // ADDAX_HOME is not visible from this host; do not block configuration on a directory
-            // we cannot inspect. The writer-job warning still covers the run-time failure.
-            return;
-        }
-        if (!Files.isDirectory(dir))
-        {
-            throw new ApiException(400, "addax writer plugin '" + WRITER_PLUGIN + "' is not installed at "
-                + dir + "; install it under ${ADDAX_HOME}/plugin/writer"
-                + (target == null ? "" : " (target " + target.getName() + ")"));
-        }
-    }
-
-    private void warnIfPluginMissing()
-    {
-        Path dir = pluginDir();
-        if (dir == null || Files.isDirectory(dir) || !pluginMissingWarned.compareAndSet(false, true))
-        {
-            return;
-        }
-        log.warn("addax writer plugin '{}' was not found at {}. Doris collection jobs will fail until "
-            + "it is installed.", WRITER_PLUGIN, dir);
-    }
-
-    private Path pluginDir()
-    {
-        try
-        {
-            String home = dictService.getAddaxHome();
-            if (home == null || home.isBlank())
-            {
-                return null;
-            }
-            return Path.of(home).resolve("plugin").resolve("writer").resolve(WRITER_PLUGIN);
-        }
-        catch (Exception e)
-        {
-            log.debug("Failed to resolve ADDAX_HOME: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    private String normalizeColumn(String column)
-    {
-        return column == null || column.isBlank() ? null : column.trim();
     }
 
     private String jsonEscape(String value)

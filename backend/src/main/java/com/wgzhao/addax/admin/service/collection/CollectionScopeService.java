@@ -204,43 +204,7 @@ public class CollectionScopeService
         validateCreatePayload(table);
         table.setTargetDb(table.getTargetDb().trim());
         table.setTargetTable(table.getTargetTable().trim());
-        EtlTarget target = resolveTarget(table.getTargetId(), true);
-        table.setTargetId(target.getId());
-        EtlSource source = sourceRepo.findById(table.getSid())
-            .orElseThrow(() -> new ApiException(400, "采集源不存在: " + table.getSid()));
-
-        IdentifierPolicy sourcePolicy = sourcePolicy(source, table.getSourceDb());
-        IdentifierPolicy targetPolicy = IdentifierPolicy.forTarget(target);
-        Long defaultTargetId = defaultTargetId();
-        String sourceKey = sourceKey(sourcePolicy, table.getSourceDb(), table.getSourceTable());
-        String targetDbKey = targetPolicy.key(table.getTargetDb().trim());
-        String targetTableKey = targetPolicy.key(table.getTargetTable().trim());
-        setRouteKeys(table, sourcePolicy, targetPolicy);
-
-        for (RouteEntry row : snapshot.rows(table.getSid()))
-        {
-            if (!belongsToTarget(row.targetId(), target.getId(), defaultTargetId))
-            {
-                continue;
-            }
-            if (!targetDbKey.equals(targetPolicy.key(row.targetDb())))
-            {
-                continue;
-            }
-            if (sourceKey.equals(sourceKey(sourcePolicy, row.sourceDb(), row.sourceTable())))
-            {
-                throw duplicateSourceException(target, row);
-            }
-            // Two different source tables may not own the same physical target table, even across
-            // batches. Retired rows do not reserve the target table; the preview still reports it.
-            if (row.retiredAt() == null
-                && targetTableKey.equals(targetPolicy.key(row.targetTable())))
-            {
-                throw new ApiException(409, "目标表已被其他采集定义占用: "
-                    + row.targetDb() + "." + row.targetTable()
-                    + "（采集表 ID " + row.id() + "）");
-            }
-        }
+        assertNoRouteConflict(table, snapshot, null, true, false);
     }
 
     /**
@@ -249,35 +213,7 @@ public class CollectionScopeService
      */
     public void assertRestorable(EtlTable table)
     {
-        EtlTarget target = resolveTarget(table.getTargetId(), false);
-        table.setTargetId(target.getId());
-        EtlSource source = sourceRepo.findById(table.getSid())
-            .orElseThrow(() -> new ApiException(400, "采集源不存在: " + table.getSid()));
-
-        IdentifierPolicy sourcePolicy = sourcePolicy(source, table.getSourceDb());
-        IdentifierPolicy targetPolicy = IdentifierPolicy.forTarget(target);
-        Long defaultTargetId = defaultTargetId();
-        String sourceKey = sourceKey(sourcePolicy, table.getSourceDb(), table.getSourceTable());
-        String targetDbKey = targetPolicy.key(table.getTargetDb());
-        String targetTableKey = targetPolicy.key(table.getTargetTable());
-        setRouteKeys(table, sourcePolicy, targetPolicy);
-
-        for (RouteEntry row : snapshotRoutes(List.of(table.getSid())).rows(table.getSid()))
-        {
-            if (Objects.equals(row.id(), table.getId())
-                || !belongsToTarget(row.targetId(), target.getId(), defaultTargetId)
-                || row.retiredAt() != null
-                || !targetDbKey.equals(targetPolicy.key(row.targetDb())))
-            {
-                continue;
-            }
-            if (sourceKey.equals(sourceKey(sourcePolicy, row.sourceDb(), row.sourceTable()))
-                || targetTableKey.equals(targetPolicy.key(row.targetTable())))
-            {
-                throw new ApiException(409, "该采集路由已有活动定义（采集表 ID " + row.id()
-                    + "），不能恢复退役表");
-            }
-        }
+        assertNoRouteConflict(table, snapshotRoutes(List.of(table.getSid())), table.getId(), false, true);
     }
 
     /**
@@ -292,11 +228,14 @@ public class CollectionScopeService
         requireText(table.getTargetTable(), "targetTable");
         table.setTargetDb(table.getTargetDb().trim());
         table.setTargetTable(table.getTargetTable().trim());
-        EtlTarget target = resolveTarget(table.getTargetId(), false);
-        if (table.getTargetId() == null)
-        {
-            table.setTargetId(target.getId());
-        }
+        assertNoRouteConflict(table, snapshotRoutes(List.of(table.getSid())), excludeId, false, false);
+    }
+
+    private void assertNoRouteConflict(EtlTable table, RouteSnapshot snapshot, Long excludeId,
+        boolean requireTargetEnabled, boolean restoreMode)
+    {
+        EtlTarget target = resolveTarget(table.getTargetId(), requireTargetEnabled);
+        table.setTargetId(target.getId());
         EtlSource source = sourceRepo.findById(table.getSid())
             .orElseThrow(() -> new ApiException(400, "采集源不存在: " + table.getSid()));
 
@@ -304,24 +243,46 @@ public class CollectionScopeService
         IdentifierPolicy targetPolicy = IdentifierPolicy.forTarget(target);
         Long defaultTargetId = defaultTargetId();
         String sourceKey = sourceKey(sourcePolicy, table.getSourceDb(), table.getSourceTable());
-        String targetDbKey = targetPolicy.key(table.getTargetDb());
-        String targetTableKey = targetPolicy.key(table.getTargetTable());
+        String targetDbKey = targetPolicy.key(trim(table.getTargetDb()));
+        String targetTableKey = targetPolicy.key(trim(table.getTargetTable()));
         setRouteKeys(table, sourcePolicy, targetPolicy);
 
-        for (RouteEntry row : snapshotRoutes(List.of(table.getSid())).rows(table.getSid()))
+        for (RouteEntry row : snapshot.rows(table.getSid()))
         {
-            if (Objects.equals(row.id(), excludeId)
-                || !belongsToTarget(row.targetId(), target.getId(), defaultTargetId)
-                || !targetDbKey.equals(targetPolicy.key(row.targetDb())))
+            if (excludeId != null && Objects.equals(row.id(), excludeId))
             {
                 continue;
             }
-            if (sourceKey.equals(sourceKey(sourcePolicy, row.sourceDb(), row.sourceTable())))
+            if (!belongsToTarget(row.targetId(), target.getId(), defaultTargetId))
+            {
+                continue;
+            }
+            if (restoreMode && row.retiredAt() != null)
+            {
+                continue;
+            }
+            if (!targetDbKey.equals(targetPolicy.key(row.targetDb())))
+            {
+                continue;
+            }
+            boolean sameSource = sourceKey.equals(sourceKey(sourcePolicy, row.sourceDb(), row.sourceTable()));
+            boolean sameTargetTable = targetTableKey.equals(targetPolicy.key(row.targetTable()));
+            if (restoreMode)
+            {
+                if (sameSource || sameTargetTable)
+                {
+                    throw new ApiException(409, "该采集路由已有活动定义（采集表 ID " + row.id()
+                        + "），不能恢复退役表");
+                }
+                continue;
+            }
+            if (sameSource)
             {
                 throw duplicateSourceException(target, row);
             }
-            if (row.retiredAt() == null
-                && targetTableKey.equals(targetPolicy.key(row.targetTable())))
+            // Two different source tables may not own the same physical target table, even across
+            // batches. Retired rows do not reserve the target table; the preview still reports it.
+            if (row.retiredAt() == null && sameTargetTable)
             {
                 throw new ApiException(409, "目标表已被其他采集定义占用: "
                     + row.targetDb() + "." + row.targetTable()

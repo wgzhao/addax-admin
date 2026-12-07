@@ -18,14 +18,12 @@ import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.JdbcConnectionManager;
-import com.wgzhao.addax.admin.service.RefreshTiming;
 import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
 import com.wgzhao.addax.admin.service.source.SourceRef;
 import com.wgzhao.addax.admin.service.source.SourceTableHints;
-import com.wgzhao.addax.admin.service.target.TargetAdapter;
 import com.wgzhao.addax.admin.service.target.TargetPreparationResult;
 import com.wgzhao.addax.admin.service.target.RdbmsWriterPlugins;
 import com.wgzhao.addax.admin.service.target.JdbcTargetSupport;
@@ -33,7 +31,6 @@ import com.wgzhao.addax.admin.service.target.JdbcTargetSupport.ColumnMeta;
 import com.wgzhao.addax.admin.service.target.JdbcTargetSupport.ConnectInfo;
 import com.wgzhao.addax.admin.utils.DbUtil;
 import com.wgzhao.addax.admin.utils.RdbmsDdlUtil;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.StringSubstitutor;
 import org.springframework.stereotype.Service;
@@ -43,7 +40,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,31 +50,44 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import static com.wgzhao.addax.admin.common.Constants.DELETED_PLACEHOLDER_PREFIX;
 import static com.wgzhao.addax.admin.utils.DbUtil.getDbType;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class RdbmsTargetAdapter
-    implements TargetAdapter
+    extends AbstractTargetAdapter
 {
     private static final String DEFAULT_WRITER_TEMPLATE_KEY = "wR";
     private static final String BUSINESS_DATE_COMMENT = "业务日期";
     private static final Set<String> UNICODE_CHARSETS = Set.of(
         "utf8mb4", "utf8mb3", "utf8", "ucs2", "utf16", "utf32");
 
-    private final EtlTargetRepo etlTargetRepo;
-    private final DictService dictService;
-    private final CalendarService calendarService;
     private final ColumnMappingService columnMappingService;
-    private final SystemConfigService configService;
-    private final ObjectMapper objectMapper;
-    private final EtlJourService jourService;
     private final RdbmsWriterPlugins rdbmsWriterPlugins;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
     private final JdbcConnectionManager jdbcConnectionManager;
+
+    public RdbmsTargetAdapter(
+        EtlTargetRepo etlTargetRepo,
+        DictService dictService,
+        CalendarService calendarService,
+        ColumnMappingService columnMappingService,
+        SystemConfigService configService,
+        ObjectMapper objectMapper,
+        EtlJourService jourService,
+        RdbmsWriterPlugins rdbmsWriterPlugins,
+        SourceAdapterRegistry sourceAdapterRegistry,
+        JdbcTargetSupport jdbcTargetSupport,
+        JdbcConnectionManager jdbcConnectionManager)
+    {
+        super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
+        this.columnMappingService = columnMappingService;
+        this.rdbmsWriterPlugins = rdbmsWriterPlugins;
+        this.sourceAdapterRegistry = sourceAdapterRegistry;
+        this.jdbcTargetSupport = jdbcTargetSupport;
+        this.jdbcConnectionManager = jdbcConnectionManager;
+    }
 
     @Override
     public String getType()
@@ -180,20 +189,11 @@ public class RdbmsTargetAdapter
             {
                 return TargetTableMetadata.missing();
             }
-            List<TargetTableMetadata.TargetColumn> columns = new ArrayList<>();
             Map<String, ColumnMeta> described = describeColumns(
                 connection, dialect, etlTable.getTargetDb(), etlTable.getTargetTable());
-            int ordinal = 0;
-            for (Map.Entry<String, ColumnMeta> entry : described.entrySet())
-            {
-                ColumnMeta meta = entry.getValue();
-                columns.add(new TargetTableMetadata.TargetColumn(
-                    meta.name(), meta.typeName(), meta.size(), meta.scale(), meta.nullable(),
-                    meta.defaultValue(), meta.autoIncrement(), ++ordinal));
-            }
             return new TargetTableMetadata(
                 true,
-                columns,
+                toTargetColumns(described),
                 List.of(),
                 targetPrimaryKeys(connection, dialect, etlTable.getTargetDb(), etlTable.getTargetTable()),
                 targetUniqueKeys(connection, dialect, etlTable.getTargetDb(), etlTable.getTargetTable()));
@@ -358,18 +358,7 @@ public class RdbmsTargetAdapter
     }
 
     @Override
-    public Object getMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
-    {
-        long stageStart = System.nanoTime();
-        try {
-            return lookupMaxValue(table, columnName, partValue);
-        }
-        finally {
-            RefreshTiming.add(RefreshTiming.Stage.MAX_VALUE, System.nanoTime() - stageStart);
-        }
-    }
-
-    private Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
+    protected Object lookupMaxValue(VwEtlTableWithSource table, String columnName, String partValue)
     {
         if (table == null || columnName == null || columnName.isBlank())
         {
@@ -401,24 +390,6 @@ public class RdbmsTargetAdapter
         VwEtlTableWithSource table, RunDateContext context)
     {
         return TargetPreparationResult.ok();
-    }
-
-    @Override
-    public String buildWriterJob(VwEtlTableWithSource table)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForTable(table.getCalendar()));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, LocalDate targetDate)
-    {
-        return buildWriterJobForDate(table, calendarService.contextForRun(table.getCalendar(), targetDate));
-    }
-
-    @Override
-    public String buildWriterJobForDate(VwEtlTableWithSource table, RunDateContext context)
-    {
-        return buildWriterJobForDate(table, context, LocalDateTime.now());
     }
 
     @Override
@@ -467,12 +438,7 @@ public class RdbmsTargetAdapter
 
     private String resolveWriterTemplate(VwEtlTableWithSource table)
     {
-        String key = null;
-        if (table != null && table.getTargetId() != null) {
-            key = etlTargetRepo.findById(table.getTargetId())
-                .map(t -> t.getWriterTemplateKey())
-                .orElse(null);
-        }
+        String key = resolveWriterTemplateKey(table);
         if (key == null || key.isBlank()) {
             key = DEFAULT_WRITER_TEMPLATE_KEY;
         }
@@ -591,13 +557,13 @@ public class RdbmsTargetAdapter
                 ddl = RdbmsDdlUtil.modifyColumn(dialect, tableRef, name, typeExpr, c.getColComment(),
                     !cur.nullable(), defaultValue, cur.autoIncrement());
             }
-            executeDdl(conn, etlTable, ddl);
+            executeAlterDdl(conn, etlTable, ddl);
             if (cur == null)
             {
                 String commentSql = RdbmsDdlUtil.columnCommentStatement(dialect, tableRef, name, c.getColComment());
                 if (commentSql != null)
                 {
-                    executeDdl(conn, etlTable, commentSql);
+                    executeAlterDdl(conn, etlTable, commentSql);
                 }
             }
         }
@@ -622,7 +588,7 @@ public class RdbmsTargetAdapter
                 dialect, tableRef, mapping.targetColumnName(), col.getColComment());
             if (commentSql != null)
             {
-                executeDdl(conn, etlTable, commentSql);
+                executeAlterDdl(conn, etlTable, commentSql);
             }
         }
     }
@@ -691,14 +657,6 @@ public class RdbmsTargetAdapter
         return dialect == DbType.SQLSERVER ? "nvarchar(8)" : "varchar(8)";
     }
 
-    private String normalizeColumn(String column)
-    {
-        return column == null || column.isBlank() ? null : column.trim();
-    }
-
-    /**
-     * Add the snapshot business-date column to a target table created before the option was set.
-     */
     /**
      * Add the snapshot business-date column to a target table created before the option was set.
      *
@@ -718,7 +676,7 @@ public class RdbmsTargetAdapter
             return false;
         }
         String tableRef = RdbmsDdlUtil.tableRef(dialect, etlTable.getTargetDb(), etlTable.getTargetTable());
-        executeDdl(conn, etlTable, RdbmsDdlUtil.addColumn(dialect, tableRef,
+        executeAlterDdl(conn, etlTable, RdbmsDdlUtil.addColumn(dialect, tableRef,
             RdbmsDdlUtil.columnDefinition(dialect, bizDateColumn, businessDateColumnType(dialect), true, BUSINESS_DATE_COMMENT)));
         return true;
     }
@@ -832,24 +790,6 @@ public class RdbmsTargetAdapter
         }
     }
 
-    private void executeDdl(Connection conn, VwEtlTableWithSource etlTable, String ddl)
-    {
-        EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, ddl);
-        try (Statement stmt = conn.createStatement())
-        {
-            log.info("apply rdbms alter: {}", ddl);
-            stmt.execute(ddl);
-            jourService.successJour(jour);
-        }
-        catch (SQLException e)
-        {
-            log.error("Failed to apply alter for {}.{}: {}", etlTable.getTargetDb(), etlTable.getTargetTable(), ddl, e);
-            jourService.failJour(jour, e.getMessage());
-            warnTarget(etlTable, "Failed to apply alter " + ddl + " on " + etlTable.getTargetDb() + "."
-                + etlTable.getTargetTable() + ": " + e.getMessage());
-        }
-    }
-
     private boolean tableExists(Connection conn, DbType dialect, String db, String table) throws SQLException
     {
         return jdbcTargetSupport.tableExists(conn, jdbcTargetSupport.catalog(dialect, db),
@@ -881,13 +821,6 @@ public class RdbmsTargetAdapter
         jourService.failJour(jour, reason);
         log.warn("Failed to create/update RDBMS target table {}.{}: {}",
             etlTable.getTargetDb(), etlTable.getTargetTable(), reason);
-    }
-
-    private void warnTarget(VwEtlTableWithSource etlTable, String message)
-    {
-        // Structural warnings have no table of their own; the failed DDLs also land in etl_jour and
-        // etl_failure, so the application log keeps the operator-facing breadcrumb.
-        log.warn("RDBMS target table {}: {}", etlTable.getId(), message);
     }
 
     /**
@@ -932,16 +865,6 @@ public class RdbmsTargetAdapter
         }
     }
 
-    private String activeName(EtlColumn column)
-    {
-        String name = column.getColumnName();
-        if (name != null && name.startsWith(DELETED_PLACEHOLDER_PREFIX))
-        {
-            return name.substring(DELETED_PLACEHOLDER_PREFIX.length());
-        }
-        return name;
-    }
-
     private ConnectInfo resolveTargetConnection(VwEtlTableWithSource table)
     {
         return jdbcTargetSupport.resolveTargetConnection(table);
@@ -976,38 +899,5 @@ public class RdbmsTargetAdapter
                 .ifPresent(result::add);
         }
         return result;
-    }
-
-    private void fillConnectionPlaceholders(Map<String, String> values, VwEtlTableWithSource table)
-    {
-        if (table == null || table.getTargetId() == null) {
-            return;
-        }
-        etlTargetRepo.findById(table.getTargetId()).ifPresent(target -> {
-            String config = target.getConnectConfig();
-            if (config == null || config.isBlank()) {
-                return;
-            }
-            try {
-                JsonNode node = objectMapper.readTree(config);
-                putIfPresent(values, "jdbcUrl", node, "url");
-                putIfPresent(values, "username", node, "username");
-                putIfPresent(values, "password", node, "password");
-            }
-            catch (Exception e) {
-                log.warn("Invalid connect_config for target {}, ignore placeholders: {}", table.getTargetId(), e.getMessage());
-            }
-        });
-    }
-
-    private void putIfPresent(Map<String, String> values, String key, JsonNode node, String nodeKey)
-    {
-        JsonNode n = node.get(nodeKey);
-        if (n != null && !n.isNull()) {
-            String v = n.asText();
-            if (v != null && !v.isBlank()) {
-                values.put(key, v);
-            }
-        }
     }
 }

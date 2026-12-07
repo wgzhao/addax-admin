@@ -6,8 +6,6 @@ import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.TableService;
 import com.wgzhao.addax.admin.service.TaskQueueManager;
-import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
@@ -29,12 +27,11 @@ import java.util.concurrent.ScheduledFuture;
  */
 @Component
 @Slf4j
-@RequiredArgsConstructor
 public class TableOverrideScheduler
+    extends MasterOnlySchedulerSupport
 {
     private final TableService tableService;
     private final TaskQueueManager queueManager;
-    private final MasterElectionService electionService;
     private final TaskScheduler taskScheduler;
     private final DictService dictService;
     private final CalendarService calendarService;
@@ -49,34 +46,36 @@ public class TableOverrideScheduler
 
     private volatile ScheduledFuture<?> overrideFuture;
 
-    @PostConstruct
-    public void init()
+    public TableOverrideScheduler(TableService tableService, TaskQueueManager queueManager,
+        MasterElectionService electionService, TaskScheduler taskScheduler,
+        DictService dictService, CalendarService calendarService)
     {
-        electionService.onBecameMaster(() -> {
-            log.info("Became master — registering table-override cron tick");
-            register();
-        });
-        electionService.onLostMaster(() -> {
-            log.info("Lost master — cancelling table-override cron tick");
-            cancel();
-        });
-        if (electionService.isMaster()) {
-            register();
-        }
+        super(electionService);
+        this.tableService = tableService;
+        this.queueManager = queueManager;
+        this.taskScheduler = taskScheduler;
+        this.dictService = dictService;
+        this.calendarService = calendarService;
     }
 
-    private synchronized void register()
+    @Override
+    protected String schedulerName()
     {
-        cancel();
+        return "table-override cron tick";
+    }
+
+    @Override
+    protected synchronized void onBecameMaster()
+    {
+        onLostMaster();
         overrideFuture = taskScheduler.schedule(this::tick, new CronTrigger("0 * * * * ?"));
     }
 
-    private synchronized void cancel()
+    @Override
+    protected synchronized void onLostMaster()
     {
-        if (overrideFuture != null) {
-            overrideFuture.cancel(false);
-            overrideFuture = null;
-        }
+        cancelQuietly(overrideFuture);
+        overrideFuture = null;
     }
 
     private void tick()
