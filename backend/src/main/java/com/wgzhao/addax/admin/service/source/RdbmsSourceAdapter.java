@@ -11,6 +11,7 @@ import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
+import com.wgzhao.addax.admin.service.JdbcConnectionManager;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.SystemConfigService;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
@@ -47,6 +48,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
     private final SystemConfigService configService;
     private final DictService dictService;
     private final ObjectMapper objectMapper;
+    private final JdbcConnectionManager jdbcConnectionManager;
 
     @Override
     public String getType()
@@ -93,7 +95,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
     @Override
     public IdentifierPolicy identifierPolicy(SourceRef source, String database)
     {
-        try (Connection connection = DbUtil.getConnection(source.url(), source.username(), source.password()))
+        try (Connection connection = jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             return IdentifierPolicy.forSource(connection, database);
         }
@@ -108,7 +110,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
     public List<String> listNamespaces(SourceRef source)
     {
         List<String> result = new ArrayList<>();
-        try (Connection connection = DbUtil.getConnection(source.url(), source.username(), source.password()))
+        try (Connection connection = jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             if (connection == null)
             {
@@ -154,7 +156,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
     @Override
     public List<TableMetaDto> listTables(SourceRef source, String database)
     {
-        try (Connection connection = DbUtil.getConnection(source.url(), source.username(), source.password()))
+        try (Connection connection = jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             if (connection == null)
             {
@@ -173,8 +175,8 @@ public class RdbmsSourceAdapter implements SourceAdapter
     {
         boolean connected = false;
         try (Connection connection = mode == SchemaMode.COLUMN_REFRESH
-            ? DbUtil.getConnectionWithRetry(source.url(), source.username(), source.password())
-            : DbUtil.getConnection(source.url(), source.username(), source.password()))
+            ? jdbcConnectionManager.openWithRetry(source.url(), source.username(), source.password())
+            : jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             if (connection == null)
             {
@@ -192,6 +194,8 @@ public class RdbmsSourceAdapter implements SourceAdapter
         }
         catch (SQLException e)
         {
+            // A dead round session must not poison every remaining table of this source.
+            jdbcConnectionManager.invalidate(source.url(), source.username());
             // connected means the metadata query failed after a successful login: that is a schema
             // problem, not a source outage, and the caller reports it differently.
             throw new SourceAccessException("读取源表元数据失败: " + DbUtil.describeError(e), !connected, e);
@@ -298,7 +302,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
         String catalog = catalogDialect && database != null && !database.isBlank() ? database : null;
         String schema = dialect == DbType.POSTGRESQL && database != null && !database.isBlank()
             ? database : null;
-        try (Connection connection = DbUtil.getConnection(source.url(), source.username(), source.password()))
+        try (Connection connection = jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             if (connection == null)
             {

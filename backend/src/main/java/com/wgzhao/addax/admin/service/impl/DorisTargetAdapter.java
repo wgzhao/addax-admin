@@ -17,6 +17,7 @@ import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
+import com.wgzhao.addax.admin.service.JdbcConnectionManager;
 import com.wgzhao.addax.admin.service.RefreshTiming;
 import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
@@ -97,6 +98,7 @@ public class DorisTargetAdapter
     private final EtlJourService jourService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
+    private final JdbcConnectionManager jdbcConnectionManager;
 
     private final AtomicBoolean pluginMissingWarned = new AtomicBoolean();
 
@@ -205,7 +207,7 @@ public class DorisTargetAdapter
 
         String tableRef = DorisDdlUtil.tableRef(etlTable.getTargetDb(), etlTable.getTargetTable());
         EtlJour createJour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, plan.ddl());
-        try (Connection c = DbUtil.getConnection(conn.url(), conn.username(), conn.password()))
+        try (Connection c = jdbcConnectionManager.open(conn.url(), conn.username(), conn.password()))
         {
             if (c == null)
             {
@@ -241,6 +243,7 @@ public class DorisTargetAdapter
         }
         catch (SQLException e)
         {
+            jdbcConnectionManager.invalidate(conn.url(), conn.username());
             log.warn("Failed to create or update Doris table ({}.{})", etlTable.getTargetDb(),
                 etlTable.getTargetTable(), e);
             jourService.failJour(createJour, e.getMessage());
@@ -474,7 +477,7 @@ public class DorisTargetAdapter
         {
             throw new ApiException(400, "Doris 目标端连接未配置，无法读取目标表元数据");
         }
-        try (Connection connection = DbUtil.getConnection(conn.url(), conn.username(), conn.password()))
+        try (Connection connection = jdbcConnectionManager.open(conn.url(), conn.username(), conn.password()))
         {
             if (connection == null)
             {
@@ -500,6 +503,7 @@ public class DorisTargetAdapter
         }
         catch (SQLException e)
         {
+            jdbcConnectionManager.invalidate(conn.url(), conn.username());
             throw new ApiException(400, "读取 Doris 目标表元数据失败: " + e.getMessage());
         }
     }

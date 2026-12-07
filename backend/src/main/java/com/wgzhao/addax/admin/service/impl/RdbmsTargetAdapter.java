@@ -17,6 +17,7 @@ import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
+import com.wgzhao.addax.admin.service.JdbcConnectionManager;
 import com.wgzhao.addax.admin.service.RefreshTiming;
 import com.wgzhao.addax.admin.service.RunDateContext;
 import com.wgzhao.addax.admin.service.SystemConfigService;
@@ -77,6 +78,7 @@ public class RdbmsTargetAdapter
     private final RdbmsWriterPlugins rdbmsWriterPlugins;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
+    private final JdbcConnectionManager jdbcConnectionManager;
 
     @Override
     public String getType()
@@ -168,7 +170,7 @@ public class RdbmsTargetAdapter
             throw new ApiException(400, "Unsupported RDBMS target dialect '" + dialect
                 + "'; supported dialects: " + rdbmsWriterPlugins.supportedDialectsText());
         }
-        try (Connection connection = DbUtil.getConnection(conn.url(), conn.username(), conn.password()))
+        try (Connection connection = jdbcConnectionManager.open(conn.url(), conn.username(), conn.password()))
         {
             if (connection == null)
             {
@@ -198,6 +200,7 @@ public class RdbmsTargetAdapter
         }
         catch (SQLException e)
         {
+            jdbcConnectionManager.invalidate(conn.url(), conn.username());
             throw new ApiException(400, "读取目标表元数据失败: " + e.getMessage());
         }
     }
@@ -277,7 +280,7 @@ public class RdbmsTargetAdapter
             primaryKeys, etlTable.getTblComment());
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, createSql);
 
-        try (Connection c = DbUtil.getConnection(conn.url(), conn.username(), conn.password()))
+        try (Connection c = jdbcConnectionManager.open(conn.url(), conn.username(), conn.password()))
         {
             if (c == null)
             {
@@ -347,6 +350,7 @@ public class RdbmsTargetAdapter
         }
         catch (SQLException e)
         {
+            jdbcConnectionManager.invalidate(conn.url(), conn.username());
             log.warn("Failed to create or update RDBMS table ({}.{})", etlTable.getTargetDb(), etlTable.getTargetTable(), e);
             failJour(etlJour, etlTable, e.getMessage());
             return false;
@@ -770,7 +774,7 @@ public class RdbmsTargetAdapter
         boolean verbatim = targetDialect == DbType.MYSQL && sourceDialect == DbType.MYSQL && etlTable.getSourceDb() != null;
         String sql = "select column_name, column_type, is_nullable from information_schema.columns "
             + "where table_schema = ? and table_name = ?";
-        try (Connection c = DbUtil.getConnection(etlTable.getUrl(), etlTable.getUsername(), etlTable.getPass()))
+        try (Connection c = jdbcConnectionManager.open(etlTable.getUrl(), etlTable.getUsername(), etlTable.getPass()))
         {
             if (c == null)
             {

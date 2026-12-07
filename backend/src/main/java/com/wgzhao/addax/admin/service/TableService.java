@@ -58,6 +58,7 @@ public class TableService
     private final EtlJourService jourService;
     private final VwEtlTableWithSourceRepo vwEtlTableWithSourceRepo;
     private final TargetAdapterRegistry targetAdapterRegistry;
+    private final JdbcConnectionManager jdbcConnectionManager;
     private final SystemConfigService configService;
     private final UserNotificationService userNotificationService;
     private final EntityManager entityManager;
@@ -326,14 +327,16 @@ public class TableService
         RefreshRound round = new RefreshRound();
         // One clock for the whole round: tables refreshed around the switch time must share a date.
         LocalDateTime clock = LocalDateTime.now();
-        // Targets may keep one connection per endpoint for the round: a HiveServer2 session warms
-        // its metastore/partition cache on first use, so reusing it is the difference between a
-        // ~10s and a ~1-2s MAX lookup for every incremental table.
+        // Targets and JDBC sources may keep one connection per endpoint for the round: a HiveServer2
+        // session warms its metastore/partition cache, and every skipped TCP connect/login is a round
+        // trip saved for each table.
         targetAdapterRegistry.beginRefreshRound();
+        jdbcConnectionManager.beginRound();
         try {
             refreshSources(tables, round, clock);
         }
         finally {
+            jdbcConnectionManager.endRound();
             targetAdapterRegistry.endRefreshRound();
         }
         return finishRound(round, tables.size());
