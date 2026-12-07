@@ -1,6 +1,7 @@
 package com.wgzhao.addax.admin.service;
 
 import com.wgzhao.addax.admin.dto.AddaxLogDto;
+import com.wgzhao.addax.admin.dto.AddaxLogSummaryDto;
 import com.wgzhao.addax.admin.model.AddaxLog;
 import com.wgzhao.addax.admin.repository.AddaxLogRepo;
 import jakarta.transaction.Transactional;
@@ -60,26 +61,20 @@ public class AddaxLogService
         return addaxLogRepo.findLogEntry(tid);
     }
 
-    public Page<AddaxLog> listWithPage(int page, int pageSize)
-    {
-        Pageable pageRequest = PageRequest.of(page, pageSize);
-        return addaxLogRepo.findAllByOrderByIdDesc(pageRequest);
-    }
-
     /**
      * @param allowedSourceIds null means every source; an empty set returns an empty page without
      *                         touching the database.
      */
-    public Page<AddaxLog> listWithPage(int page, int pageSize, java.util.Collection<Integer> allowedSourceIds)
+    public Page<AddaxLogSummaryDto> listWithPage(int page, int pageSize, java.util.Collection<Integer> allowedSourceIds)
     {
         Pageable pageRequest = PageRequest.of(page, pageSize);
         if (allowedSourceIds == null) {
-            return addaxLogRepo.findAllByOrderByIdDesc(pageRequest);
+            return addaxLogRepo.findSummaryByOrderByIdDesc(pageRequest);
         }
         if (allowedSourceIds.isEmpty()) {
             return Page.empty(pageRequest);
         }
-        return addaxLogRepo.findBySourceIds(allowedSourceIds, pageRequest);
+        return addaxLogRepo.findSummaryBySourceIds(allowedSourceIds, pageRequest);
     }
 
     public Long findTidById(long id)

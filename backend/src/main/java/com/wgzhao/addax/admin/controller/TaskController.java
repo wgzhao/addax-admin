@@ -22,7 +22,6 @@ import com.wgzhao.addax.admin.service.TaskService;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -94,7 +93,6 @@ public class TaskController
      * @return 操作结果
      */
     @PatchMapping("/queue")
-    @Transactional
     public ResponseEntity<Map<String, Object>> configureQueue(
         @RequestBody Map<String, String> payload)
     {
@@ -121,7 +119,6 @@ public class TaskController
      * @return 操作结果
      */
     @PostMapping("/queue/actions/reset")
-    @Transactional
     public ResponseEntity<Map<String, Object>> resetQueue()
     {
         String result = taskService.resetQueue();
@@ -136,7 +133,6 @@ public class TaskController
      * @return 操作结果
      */
     @PostMapping("/addax-jobs")
-    @Transactional
     public ResponseEntity<Map<String, Object>> updateAllJobs()
     {
         int updated = 0;
@@ -168,7 +164,6 @@ public class TaskController
      * @return 操作结果
      */
     @PutMapping("/{taskId}/addax-job")
-    @Transactional
     public ResponseEntity<Map<String, Object>> updateJob(@PathVariable long taskId)
     {
         authzService.requireTableOperate(taskId);
@@ -193,7 +188,6 @@ public class TaskController
      * @return 任务执行结果
      */
     @PostMapping("/{taskId}/executions")
-    @Transactional
     public ResponseEntity<TaskResultDto> executeTask(
         @PathVariable long taskId,
         @RequestParam(name = "isSync", required = false, defaultValue = "false") boolean isSync)
@@ -243,7 +237,6 @@ public class TaskController
      * @return 执行结果摘要
      */
     @PostMapping("/executions/batch")
-    @Transactional
     public ResponseEntity<TaskResultDto> executeTasksBatch(
         @RequestBody List<Long> tids)
     {
@@ -279,7 +272,6 @@ public class TaskController
      * @return 补数结果
      */
     @PostMapping("/fillback")
-    @Transactional
     public ResponseEntity<ApiResponse<FillbackResultDto>> fillback(
         @RequestBody FillbackRequestDto request)
     {
@@ -403,7 +395,6 @@ public class TaskController
      * @return 任务终止结果
      */
     @PostMapping("/{tid}/kill")
-    @Transactional
     public ResponseEntity<TaskResultDto> killTask(
         @PathVariable long tid)
     {

@@ -3,11 +3,11 @@ package com.wgzhao.addax.admin.controller;
 import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.common.Constants;
 import com.wgzhao.addax.admin.dto.AddaxLogDto;
+import com.wgzhao.addax.admin.dto.AddaxLogSummaryDto;
 import com.wgzhao.addax.admin.dto.AddaxReportDto;
 import com.wgzhao.addax.admin.dto.ApiResponse;
 import com.wgzhao.addax.admin.dto.PageResponse;
 import com.wgzhao.addax.admin.exception.ApiException;
-import com.wgzhao.addax.admin.model.AddaxLog;
 import com.wgzhao.addax.admin.model.EtlExecution;
 import com.wgzhao.addax.admin.model.EtlStatistic;
 import com.wgzhao.addax.admin.service.AddaxLogService;
@@ -59,8 +59,14 @@ public class LogController
     private final EtlJobQueueService jobQueueService;
     private final JobReportTokenService jobReportTokenService;
 
+    /**
+     * A page size of -1 used to map to {@code Integer.MAX_VALUE}, hydrating every raw log body in
+     * one request. The list is bounded instead; full text is served by the single-log endpoint.
+     */
+    private static final int MAX_LIST_PAGE_SIZE = 200;
+
     @GetMapping("/addax")
-    public PageResponse<AddaxLog> listAddaxLog(
+    public PageResponse<AddaxLogSummaryDto> listAddaxLog(
         @RequestParam(value = "page", defaultValue = "0") int page,
         @RequestParam(value = "pageSize", defaultValue = "10") int pageSize,
         @RequestParam(value = "q", required = false) String q,
@@ -71,8 +77,8 @@ public class LogController
         if (page < 0) {
             page = 0;
         }
-        if (pageSize == -1) {
-            pageSize = Integer.MAX_VALUE;
+        if (pageSize <= 0 || pageSize > MAX_LIST_PAGE_SIZE) {
+            pageSize = MAX_LIST_PAGE_SIZE;
         }
         if (authzService.isGuest()) {
             throw new ApiException(403, "无权查看采集日志");
@@ -102,7 +108,6 @@ public class LogController
     }
 
     @PostMapping("/addax/cleanup")
-    @Transactional
     public ApiResponse<String> cleanupAddaxLogs(@RequestParam("before") @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate before)
     {
         addaxLogService.cleanupLogsBefore(before);
