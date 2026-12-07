@@ -35,10 +35,8 @@
       </div>
     </template>
 
-    <template #item.log="{ item }">
-      <pre class="truncated-log" :title="item.log" @click="openLog(item)">{{
-        previewText(item.log)
-      }}</pre>
+    <template #item.actions="{ item }">
+      <v-btn size="small" variant="text" @click="openLog(item)">查看</v-btn>
     </template>
   </AppDataTable>
   <div>
@@ -104,10 +102,10 @@
   const totalItems = ref(0);
   const loading = ref(false);
   const headers = ref([
-    { title: '表 ID', key: 'tid', width: '5%' },
-    { title: '采集时间', key: 'runAt', width: '35%' },
-    { title: '业务日期', key: 'runDate', width: '12%' },
-    { title: '消息', key: 'log', width: '40%' },
+    { title: '表 ID', key: 'tid', width: '8%' },
+    { title: '采集时间', key: 'runAt', width: '40%' },
+    { title: '业务日期', key: 'runDate', width: '16%' },
+    { title: '日志', key: 'actions', width: '10%', sortable: false },
   ]);
 
   const loadItems = ({ page, itemsPerPage }) => {
@@ -169,18 +167,16 @@
       });
   }
 
-  function openLog(item: any) {
-    selectedLog.value = item.log || '';
-    logDialog.value = true;
-  }
-
-  function previewText(text: any, lines = 10) {
-    if (!text) return '';
-    const str = String(text);
-    const parts = str.split(/\r?\n/);
-    const take = parts.length <= lines ? parts : parts.slice(-lines);
-    const joined = take.join('\n');
-    return parts.length <= lines ? joined : '...\n' + joined;
+  // The list projection never carries the raw log text; fetch it on demand.
+  async function openLog(item: any) {
+    selectedLog.value = '';
+    try {
+      selectedLog.value = await logService.getContent(item.id);
+      logDialog.value = true;
+    } catch (e) {
+      console.error(e);
+      notify('加载日志内容失败', 'error');
+    }
   }
 </script>
 
@@ -202,18 +198,6 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .truncated-log {
-    display: block;
-    max-width: 70%;
-    max-height: 12em;
-    white-space: pre-wrap;
-    overflow: hidden;
-    cursor: pointer;
-    font-family:
-      ui-monospace, SFMono-Regular, Menlo, Monaco, 'Roboto Mono', 'Helvetica Neue', monospace;
-    font-size: 13px;
   }
 
   .full-log {
