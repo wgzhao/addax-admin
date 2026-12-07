@@ -14,6 +14,7 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.AddaxLogRepo;
 import com.wgzhao.addax.admin.repository.EtlExecutionRepo;
 import com.wgzhao.addax.admin.repository.EtlFailureRepo;
+import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -53,11 +54,12 @@ public class FailureService
     private final AddaxLogRepo addaxLogRepo;
     private final AuthzService authzService;
     private final JdbcTemplate jdbcTemplate;
+    private final MasterElectionService electionService;
     private final int retentionDays;
 
     public FailureService(EtlFailureRepo failureRepo, VwEtlTableWithSourceRepo tableViewRepo,
         EtlExecutionRepo executionRepo, AddaxLogRepo addaxLogRepo, AuthzService authzService,
-        JdbcTemplate jdbcTemplate,
+        JdbcTemplate jdbcTemplate, MasterElectionService electionService,
         @Value("${COLLECTION_FAILURE_RETENTION_DAYS:365}") int retentionDays)
     {
         this.failureRepo = failureRepo;
@@ -66,6 +68,7 @@ public class FailureService
         this.addaxLogRepo = addaxLogRepo;
         this.authzService = authzService;
         this.jdbcTemplate = jdbcTemplate;
+        this.electionService = electionService;
         this.retentionDays = retentionDays;
     }
 
@@ -213,9 +216,12 @@ public class FailureService
      * Failures outlive raw logs but not forever. The minimum guard prevents a typo from erasing
      * recent history that an operator still needs.
      */
-    @Scheduled(cron = "0 40 3 * * *")
+    @Scheduled(cron = "${addax.failure.purge-cron:0 40 3 * * *}")
     public void purgeExpired()
     {
+        if (!electionService.isMaster()) {
+            return;
+        }
         int days = Math.max(retentionDays, 30);
         LocalDate cutoff = LocalDate.now().minusDays(days);
         FailureCleanupResult result = cleanup(new FailureCleanupRequest(cutoff, null, null, null, false));

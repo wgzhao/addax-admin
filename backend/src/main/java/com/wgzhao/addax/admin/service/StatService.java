@@ -249,6 +249,12 @@ public class StatService
     public List<Map<String, Object>> statSourceLatestDurations(int history)
     {
         int rowWindow = Math.max(history, 1) + 1;
+        // Ranking by biz_date over the whole history scans every statistic row ever written. A
+        // source's "latest durations" is a recent-operations view, so bound the scan relative to the
+        // newest available day. The margin keeps enough days for the largest requested history plus
+        // weekends/holidays; a source idle longer than the window is no longer "recent" and is
+        // reported by the missing-collection insight instead.
+        int lookbackDays = Math.max(30, rowWindow * 3);
         String sql = """
             with source_meta as (
                 select v.sid,
@@ -277,6 +283,9 @@ public class StatService
                   and v.sid is not null
                   and e.start_at is not null
                   and e.end_at is not null
+                  and e.biz_date >= coalesce(
+                        (select max(biz_date) from etl_statistic), current_date)
+                      - (cast(? as int) * interval '1 day')
                 group by v.sid, e.biz_date
             ),
             ranked as (
@@ -298,7 +307,7 @@ public class StatService
             left join ranked r on r.sid = m.sid and r.rn <= ?
             order by m.sid, r.biz_date
             """;
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, rowWindow);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, lookbackDays, rowWindow);
         String today = LocalDate.now().toString();
 
         Map<Integer, Map<String, Object>> result = new LinkedHashMap<>();

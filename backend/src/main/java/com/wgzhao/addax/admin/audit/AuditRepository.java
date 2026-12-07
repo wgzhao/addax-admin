@@ -180,24 +180,17 @@ public class AuditRepository
         );
     }
 
-    public long purgeBefore(OffsetDateTime cutoff, int batchSize)
+    public int purgeBatchBefore(OffsetDateTime cutoff, int batchSize)
     {
-        long deleted = 0;
-        int affected;
-        do {
-            affected = jdbcTemplate.update("""
-                delete from public.audit_event
-                 where id in (
-                    select id from public.audit_event
-                     where occurred_at < ?
-                     order by occurred_at
-                     limit ?
-                 )
-                """, cutoff, batchSize);
-            deleted += affected;
-        }
-        while (affected == batchSize);
-        return deleted;
+        return jdbcTemplate.update("""
+            delete from public.audit_event
+             where id in (
+                select id from public.audit_event
+                 where occurred_at < ?
+                 order by occurred_at
+                 limit ?
+             )
+            """, cutoff, batchSize);
     }
 
     private String buildWhere(AuditQuery query, List<Object> args)
