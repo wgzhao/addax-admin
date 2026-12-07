@@ -8,9 +8,9 @@ import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
+import com.wgzhao.addax.admin.service.JdbcConnectionManager;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
-import com.wgzhao.addax.admin.utils.DbUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -44,6 +44,7 @@ public class JdbcTargetSupport
     private final ObjectMapper objectMapper;
     private final ColumnMappingService columnMappingService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
+    private final JdbcConnectionManager jdbcConnectionManager;
 
     public record ConnectInfo(String url, String username, String password)
     {
@@ -190,7 +191,7 @@ public class JdbcTargetSupport
      */
     public Object maxValue(ConnectInfo conn, String sql, String parameter)
     {
-        try (Connection c = DbUtil.getConnection(conn.url(), conn.username(), conn.password()))
+        try (Connection c = jdbcConnectionManager.open(conn.url(), conn.username(), conn.password()))
         {
             if (c == null)
             {
@@ -210,6 +211,7 @@ public class JdbcTargetSupport
         }
         catch (SQLException e)
         {
+            jdbcConnectionManager.invalidate(conn.url(), conn.username());
             log.warn("Failed to read target aggregate: {}", e.getMessage());
             return null;
         }

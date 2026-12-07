@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,7 +64,7 @@ public class DbUtil
     public static Connection getConnection(String url, String username, String password)
     {
         try {
-            return DriverManager.getConnection(withJdbcTimeouts(url), username, password);
+            return connectWithTimeouts(url, username, password);
         }
         catch (SQLException e) {
             log.error("Failed to connect database, url={}", url, e);
@@ -85,7 +86,7 @@ public class DbUtil
         for (int attempt = 1; attempt <= CONNECT_RETRIES; attempt++) {
             attempts = attempt;
             try {
-                return DriverManager.getConnection(withJdbcTimeouts(url), username, password);
+                return connectWithTimeouts(url, username, password);
             }
             catch (SQLException e) {
                 last = e;
@@ -112,23 +113,105 @@ public class DbUtil
     }
 
     /**
-     * Append driver-level timeouts to MySQL URLs. Existing user-supplied values are left untouched.
+     * Open a connection with bounded connect/read timeouts.
+     *
+     * <p>Every driver spells the properties differently, and Oracle only accepts them as connection
+     * properties, not URL parameters. A stalled handshake must never consume the refresh budget, so
+     * each supported dialect gets its own mapping. User-supplied URL values win.</p>
+     */
+    private static Connection connectWithTimeouts(String url, String username, String password)
+        throws SQLException
+    {
+        Properties properties = new Properties();
+        if (username != null) {
+            properties.setProperty("user", username);
+        }
+        if (password != null) {
+            properties.setProperty("password", password);
+        }
+        if (url != null && url.regionMatches(true, 0, "jdbc:oracle:", 0, 12)) {
+            // Milliseconds. Oracle ignores URL-timeout parameters on the thin driver.
+            properties.putIfAbsent("oracle.net.CONNECT_TIMEOUT", String.valueOf(CONNECT_TIMEOUT_MS));
+            properties.putIfAbsent("oracle.jdbc.ReadTimeout", String.valueOf(SOCKET_TIMEOUT_MS));
+        }
+        return DriverManager.getConnection(withJdbcTimeouts(url), properties);
+    }
+
+    /**
+     * Append driver-level timeouts to JDBC URLs. Existing user-supplied values are left untouched.
+     * Units follow each driver: PostgreSQL uses seconds; SQL Server uses seconds for login and
+     * milliseconds for the socket; ClickHouse uses milliseconds for both.
      */
     private static String withJdbcTimeouts(String url)
     {
-        if (url == null || !url.startsWith("jdbc:mysql://")) {
-            return url;
+        if (url == null) {
+            return null;
         }
-        StringBuilder result = new StringBuilder(url);
+        String lower = url.toLowerCase(Locale.ROOT);
         char separator = url.indexOf('?') >= 0 ? '&' : '?';
-        if (!url.contains("connectTimeout=")) {
-            result.append(separator).append("connectTimeout=").append(CONNECT_TIMEOUT_MS);
-            separator = '&';
+        if (lower.startsWith("jdbc:mysql:")) {
+            return appendTimeouts(url, "connectTimeout=" + CONNECT_TIMEOUT_MS,
+                "socketTimeout=" + SOCKET_TIMEOUT_MS, separator);
         }
-        if (!url.contains("socketTimeout=")) {
-            result.append(separator).append("socketTimeout=").append(SOCKET_TIMEOUT_MS);
+        if (lower.startsWith("jdbc:postgresql:")) {
+            return appendTimeouts(url, "connectTimeout=" + (CONNECT_TIMEOUT_MS / 1000),
+                "socketTimeout=" + (SOCKET_TIMEOUT_MS / 1000), separator);
+        }
+        if (lower.startsWith("jdbc:sqlserver:")) {
+            // SQL Server URLs use ';' for properties (jdbc:sqlserver://host;database=db), not '?'.
+            return appendTimeouts(url, "loginTimeout=" + (CONNECT_TIMEOUT_MS / 1000),
+                "socketTimeout=" + SOCKET_TIMEOUT_MS, ';');
+        }
+        if (lower.startsWith("jdbc:clickhouse:")) {
+            return appendTimeouts(url, "connect_timeout=" + CONNECT_TIMEOUT_MS,
+                "socket_timeout=" + SOCKET_TIMEOUT_MS, separator);
+        }
+        return url;
+    }
+
+    private static String appendTimeouts(String url, String connectProperty, String socketProperty,
+        char separator)
+    {
+        String lower = url.toLowerCase(Locale.ROOT);
+        StringBuilder result = new StringBuilder(url);
+        AppendableProperty connect = new AppendableProperty(result, separator);
+        String connectKey = connectProperty.substring(0, connectProperty.indexOf('=')).toLowerCase(Locale.ROOT);
+        if (!lower.contains(connectKey + "=")) {
+            connect.append(connectProperty);
+        }
+        String socketKey = socketProperty.substring(0, socketProperty.indexOf('=')).toLowerCase(Locale.ROOT);
+        if (!lower.contains(socketKey + "=")) {
+            connect.append(socketProperty);
         }
         return result.toString();
+    }
+
+    /** Appends URL properties, switching '?' to '&' and avoiding a doubled ';' on SQL Server URLs. */
+    private static final class AppendableProperty
+    {
+        private final StringBuilder target;
+        private final char separator;
+        private boolean appended;
+
+        private AppendableProperty(StringBuilder target, char separator)
+        {
+            this.target = target;
+            this.separator = separator;
+        }
+
+        private void append(String property)
+        {
+            char effective = separator;
+            char last = target.length() == 0 ? 0 : target.charAt(target.length() - 1);
+            if (appended || last == '?' || last == '&' || last == ';') {
+                effective = separator == ';' ? ';' : '&';
+            }
+            if (!(effective == ';' && last == ';')) {
+                target.append(effective);
+            }
+            target.append(property);
+            appended = true;
+        }
     }
 
     /**

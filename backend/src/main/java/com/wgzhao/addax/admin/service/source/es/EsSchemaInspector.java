@@ -1,6 +1,5 @@
 package com.wgzhao.addax.admin.service.source.es;
 
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -72,7 +71,7 @@ public class EsSchemaInspector
                 throw new SourceAccessException("索引 " + index
                     + " 关闭了 _source，elasticsearchreader 无法读取文档", false);
             }
-            List<Map<String, Object>> samples = sample(client, index);
+            List<JsonNode> samples = sample(client, index);
             return infer(mapping, samples);
         }
         catch (SourceAccessException e)
@@ -221,7 +220,7 @@ public class EsSchemaInspector
         return aliases;
     }
 
-    private List<Map<String, Object>> sample(EsClient client, String index)
+    private List<JsonNode> sample(EsClient client, String index)
     {
         int limit = Math.max(1, Math.min(sampleSize, MAX_SAMPLE_SIZE));
         ObjectNode body = objectMapper.createObjectNode();
@@ -235,22 +234,19 @@ public class EsSchemaInspector
         {
             return List.of();
         }
-        List<Map<String, Object>> samples = new ArrayList<>(hits.size());
+        // Walk the source tree as JsonNode. Converting every _source into nested Maps/List only to
+        // read its top-level keys allocated the whole document twice for large nested payloads.
+        List<JsonNode> samples = new ArrayList<>(hits.size());
         int withoutSource = 0;
         for (JsonNode hit : hits)
         {
             JsonNode source = hit.get("_source");
-            if (source == null || source.isNull())
+            if (source == null || source.isNull() || !source.isObject())
             {
                 withoutSource++;
                 continue;
             }
-            Map<String, Object> document = objectMapper.convertValue(source,
-                new TypeReference<Map<String, Object>>() {});
-            if (document != null)
-            {
-                samples.add(document);
-            }
+            samples.add(source);
         }
         if (withoutSource == hits.size())
         {
@@ -350,7 +346,7 @@ public class EsSchemaInspector
         }
     }
 
-    private SourceSchema infer(MappingInfo mapping, List<Map<String, Object>> samples)
+    private SourceSchema infer(MappingInfo mapping, List<JsonNode> samples)
     {
         List<String> warnings = new ArrayList<>();
         Map<String, SampleStat> stats = collectStats(samples);
@@ -467,12 +463,12 @@ public class EsSchemaInspector
         return new SourceSchema(fields, warnings, samples.size(), truncated);
     }
 
-    private Map<String, SampleStat> collectStats(List<Map<String, Object>> samples)
+    private Map<String, SampleStat> collectStats(List<JsonNode> samples)
     {
         Map<String, SampleStat> stats = new LinkedHashMap<>();
-        for (Map<String, Object> document : samples)
+        for (JsonNode document : samples)
         {
-            for (Map.Entry<String, Object> entry : document.entrySet())
+            for (Map.Entry<String, JsonNode> entry : document.properties())
             {
                 String name = entry.getKey();
                 if (!isAddressable(name))
@@ -481,8 +477,8 @@ public class EsSchemaInspector
                 }
                 SampleStat stat = stats.computeIfAbsent(name, key -> new SampleStat());
                 stat.total++;
-                Object value = entry.getValue();
-                if (value == null)
+                JsonNode value = entry.getValue();
+                if (value == null || value.isNull())
                 {
                     stat.nullCount++;
                     stat.types.merge("null", 1, Integer::sum);
@@ -491,9 +487,9 @@ public class EsSchemaInspector
                 stat.present++;
                 String label = label(value);
                 stat.types.merge(label, 1, Integer::sum);
-                if (value instanceof String text)
+                if (value.isTextual())
                 {
-                    stat.maxStringLength = Math.max(stat.maxStringLength, text.length());
+                    stat.maxStringLength = Math.max(stat.maxStringLength, value.asText().length());
                 }
             }
         }
@@ -639,33 +635,33 @@ public class EsSchemaInspector
         return new SourceFieldMeta(sampleCount, stat.present, missing, stat.nullCount, types);
     }
 
-    private static String label(Object value)
+    private static String label(JsonNode value)
     {
-        if (value == null)
+        if (value == null || value.isNull())
         {
             return "null";
         }
-        if (value instanceof String)
+        if (value.isTextual())
         {
             return "string";
         }
-        if (value instanceof Boolean)
+        if (value.isBoolean())
         {
             return "boolean";
         }
-        if (value instanceof Double || value instanceof Float || value instanceof java.math.BigDecimal)
+        if (value.isFloatingPointNumber())
         {
             return "double";
         }
-        if (value instanceof Number)
+        if (value.isNumber())
         {
             return "long";
         }
-        if (value instanceof Map)
+        if (value.isObject())
         {
             return "object";
         }
-        if (value instanceof List)
+        if (value.isArray())
         {
             return "array";
         }
