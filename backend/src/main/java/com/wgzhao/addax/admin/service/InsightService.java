@@ -133,12 +133,19 @@ public class InsightService
         int toIndex = (int) Math.min(items.size(), offset + pageSize);
         List<InsightResponse.Item> pageItems = withTrends(items.subList(fromIndex, toIndex), window);
 
+        // The source summary already scans exactly the same filtered view and counts every row
+        // (etl_table.sid is NOT NULL), so its total is the monitored-table count. A separate
+        // count(*) over the view only repeated that scan.
+        List<InsightResponse.SourceSummary> sourceSummary = sourceSummary(filter, builders);
+        long monitored = sourceSummary.stream()
+            .mapToLong(InsightResponse.SourceSummary::monitoredTables)
+            .sum();
         InsightResponse.Summary summary = new InsightResponse.Summary(
-            countMonitored(filter),
+            monitored,
             panelRows.size(),
             builders.size(),
             byType,
-            sourceSummary(filter, builders));
+            sourceSummary);
 
         return new InsightResponse(
             bizDate.toString(),
@@ -164,12 +171,19 @@ public class InsightService
     {
         String sql = """
             with daily as (
-              select tid, biz_date, total_recs, take_secs
-              from etl_statistic
-              where biz_date >= ?::date and biz_date <= ?::date
+              select v.id, v.sid, v.name, v.source_db, v.source_table,
+                     v.target_id, v.target_type, v.target_name, v.target_db, v.target_table,
+                     v.write_mode, v.status, v.created_at,
+                     s.biz_date, s.total_recs, s.take_secs
+              from etl_statistic s
+              join vw_etl_table_with_source v on v.id = s.tid
+              where s.biz_date >= ?::date and s.biz_date <= ?::date
+                and 1 = 1 %s
             ),
             agg as (
-              select d.tid,
+              select d.id, d.sid, d.name, d.source_db, d.source_table,
+                     d.target_id, d.target_type, d.target_name, d.target_db, d.target_table,
+                     d.write_mode, d.status, d.created_at,
                      min(d.biz_date) as start_date,
                      max(d.biz_date) as end_date,
                      count(*) as day_count,
@@ -179,14 +193,13 @@ public class InsightService
                      min(d.take_secs) as min_secs,
                      max(d.take_secs) as max_secs
               from daily d
-              join vw_etl_table_with_source v on v.id = d.tid
-              where 1 = 1 %s
-              group by d.tid
+              group by d.id, d.sid, d.name, d.source_db, d.source_table,
+                       d.target_id, d.target_type, d.target_name, d.target_db, d.target_table,
+                       d.write_mode, d.status, d.created_at
             )
-            select %s, a.start_date, a.end_date, a.day_count, a.min_recs, a.max_recs,
-                   a.zero_days, a.min_secs, a.max_secs
-            from agg a
-            join vw_etl_table_with_source v on v.id = a.tid
+            select %s, v.start_date, v.end_date, v.day_count, v.min_recs, v.max_recs,
+                   v.zero_days, v.min_secs, v.max_secs
+            from agg v
             """.formatted(filter.where(), COMMON_COLUMNS);
         return jdbcTemplate.queryForList(sql, windowParams(window, filter).toArray());
     }
@@ -926,13 +939,6 @@ public class InsightService
     public static boolean isKnownType(String type)
     {
         return ALL_TYPES.contains(type);
-    }
-
-    private long countMonitored(Filter filter)
-    {
-        String sql = "select count(*) from vw_etl_table_with_source v where 1 = 1 " + filter.where();
-        Long count = jdbcTemplate.queryForObject(sql, Long.class, filter.params().toArray());
-        return count == null ? 0 : count;
     }
 
     private static List<Object> windowParams(Window window, Filter filter)

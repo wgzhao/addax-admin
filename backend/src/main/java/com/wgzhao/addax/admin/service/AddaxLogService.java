@@ -3,12 +3,15 @@ package com.wgzhao.addax.admin.service;
 import com.wgzhao.addax.admin.dto.AddaxLogDto;
 import com.wgzhao.addax.admin.dto.AddaxLogSummaryDto;
 import com.wgzhao.addax.admin.model.AddaxLog;
+import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.repository.AddaxLogRepo;
 import jakarta.transaction.Transactional;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,15 +21,23 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
+@Slf4j
 public class AddaxLogService
 {
+    private static final int CLEANUP_BATCH = 5_000;
+
     private final AddaxLogRepo addaxLogRepo;
+    private final JdbcTemplate jdbcTemplate;
+    private final MasterElectionService electionService;
     private final int retentionDays;
 
-    public AddaxLogService(AddaxLogRepo addaxLogRepo,
+    public AddaxLogService(AddaxLogRepo addaxLogRepo, JdbcTemplate jdbcTemplate,
+        MasterElectionService electionService,
         @Value("${ADDAX_LOG_RETENTION_DAYS:180}") int retentionDays)
     {
         this.addaxLogRepo = addaxLogRepo;
+        this.jdbcTemplate = jdbcTemplate;
+        this.electionService = electionService;
         this.retentionDays = retentionDays;
     }
 
@@ -90,12 +101,34 @@ public class AddaxLogService
 
     /**
      * Raw Addax output is large and has a shorter lifecycle than execution facts.
+     *
+     * <p>Deletion runs in autocommit batches and only on the master. One statement over all expired
+     * text rows held a huge transaction (and its vacuum debt) on every node at the same hour.</p>
      */
-    @Scheduled(cron = "0 15 3 * * *")
-    @Transactional
+    @Scheduled(cron = "${addax.log.cleanup-cron:0 15 3 * * *}")
     public void cleanupExpiredLogs()
     {
+        if (!electionService.isMaster()) {
+            return;
+        }
         LocalDate before = LocalDate.now().minusDays(Math.max(retentionDays, 1));
-        addaxLogRepo.deleteByRunAtBefore(before);
+        long deleted = 0;
+        int batch;
+        do {
+            batch = jdbcTemplate.update("""
+                delete from public.addax_log
+                 where id in (
+                    select id from public.addax_log
+                     where run_date < ?
+                     order by id
+                     limit ?
+                 )
+                """, before, CLEANUP_BATCH);
+            deleted += batch;
+        }
+        while (batch == CLEANUP_BATCH);
+        if (deleted > 0) {
+            log.info("Purged {} addax log row(s) older than {}", deleted, before);
+        }
     }
 }
