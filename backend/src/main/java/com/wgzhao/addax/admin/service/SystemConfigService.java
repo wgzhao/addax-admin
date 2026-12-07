@@ -1,6 +1,5 @@
 package com.wgzhao.addax.admin.service;
 
-import cn.hutool.core.date.DateUtil;
 import tools.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.AllArgsConstructor;
@@ -26,6 +25,7 @@ public class SystemConfigService
     // No local cache: read templates/config on demand from Redis keys with prefix
     private static final String REDIS_CONFIG_PREFIX = "system:config:"; // full key = prefix + CONFIG_KEY
     private static final String REDIS_CONFIG_CHANNEL = "system:config:reload";
+    private static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private final DictService dictService;
     private final StringRedisTemplate redisTemplate;
     private final Environment env;
@@ -91,9 +91,9 @@ public class SystemConfigService
         Map<String, Object> tmp = new HashMap<>();
         String bizDateStr = dictService.getBizDate();
         tmp.put("BIZ_DATE", bizDateStr);
-        LocalDate bizDate = DateUtil.parse(bizDateStr, shortSdf).toLocalDateTime().toLocalDate();
+        LocalDate bizDate = LocalDate.parse(bizDateStr, shortSdf);
         tmp.put("BIZ_DATE_AS_DATE", bizDate);
-        tmp.put("CUR_DATETIME", DateUtil.now());
+        tmp.put("CUR_DATETIME", LocalDateTime.now().format(DATE_TIME_FMT));
         tmp.put("SWITCH_TIME", dictService.getSwitchTime());
         tmp.put("CONCURRENT_LIMIT", dictService.getConcurrentLimit());
         tmp.put("QUEUE_SIZE", dictService.getQueueSize());
@@ -130,7 +130,7 @@ public class SystemConfigService
         catch (Exception e) {
            log.error("Failed to parse BIZ_DATE_AS_DATE from redis: {}", e.getMessage());
         }
-        return  DateUtil.parse(dictService.getBizDate(), shortSdf).toLocalDateTime().toLocalDate();
+        return LocalDate.parse(dictService.getBizDate(), shortSdf);
     }
 
     public String getSwitchTime()

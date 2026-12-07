@@ -10,6 +10,4 @@ public interface EtlColumnRepo
     extends JpaRepository<EtlColumn, EtlColumnPk>
 {
     List<EtlColumn> findAllByTidOrderByColumnId(long tid);
-
-    void deleteAllByTid(long tableId);
 }

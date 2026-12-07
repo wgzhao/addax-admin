@@ -55,7 +55,6 @@ public class TableService
     private final ColumnService columnService;
     private final JobContentService jobContentService;
     private final DictService dictService;
-    private final EtlJourService jourService;
     private final VwEtlTableWithSourceRepo vwEtlTableWithSourceRepo;
     private final TargetAdapterRegistry targetAdapterRegistry;
     private final JdbcConnectionManager jdbcConnectionManager;
@@ -296,12 +295,6 @@ public class TableService
     }
 
     @Async
-    public void refreshUpdatedTableResources()
-    {
-        refreshUpdatedTableResourcesInternal();
-    }
-
-    @Async
     public void refreshUpdatedTableResourcesAsyncWithNotify(String username)
     {
         refreshUpdatedTableResourcesInternal();
@@ -532,56 +525,6 @@ public class TableService
     }
 
     /**
-     * ODS 采集信息
-     *
-     */
-    public Page<VwEtlTableWithSource> getVwTablesInfo(int page, int pageSize, String q, Integer sourceId, String sortField, String sortOrder)
-    {
-        return findTables(page, pageSize, q, List.of(), sourceId, sortField, sortOrder, "CURRENT");
-    }
-
-    /**
-     * 根据状态列表获取视图表信息
-     *
-     * @param page 页码
-     * @param pageSize 每页大小
-     * @param q 查询关键字
-     * @param statuses 表状态列表
-     * @param sortField 排序字段
-     * @param sortOrder 排序方式
-     * @return 视图表信息分页结果
-     */
-    public Page<VwEtlTableWithSource> getVwTablesByStatuses(int page, int pageSize, String q, List<String> statuses, Integer sourceId,
-        String sortField, String sortOrder)
-    {
-        return findTables(page, pageSize, q, statuses, sourceId, sortField, sortOrder, "CURRENT");
-    }
-
-    public Page<VwEtlTableWithSource> findTables(int page, int pageSize, String q, List<String> statuses,
-        Integer sourceId, String sortField, String sortOrder, String scope)
-    {
-        return findTables(page, pageSize, q, statuses, sourceId, sortField, sortOrder, scope, null);
-    }
-
-    /**
-     * @param allowedSourceIds null means every source (admin/guest); a set limits the query to that
-     *                         set. The filter is applied in SQL so pagination totals stay correct.
-     */
-    public Page<VwEtlTableWithSource> findTables(int page, int pageSize, String q, List<String> statuses,
-        Integer sourceId, String sortField, String sortOrder, String scope,
-        Collection<Integer> allowedSourceIds)
-    {
-        TableListCriteria criteria = new TableListCriteria(
-            page, pageSize, q, statuses == null ? List.of() : statuses, scope,
-            sourceId == null ? List.of() : List.of(sourceId),
-            List.of(), null, List.of(), List.of(), null, null,
-            List.of(), List.of(), null, null, null,
-            null, null, null, null, null, null,
-            sortField, sortOrder);
-        return findTables(criteria, allowedSourceIds);
-    }
-
-    /**
      * Filtered list of collection tables. Every dimension is optional; unset values are ignored, so
      * conditions compose instead of overriding each other.
      */
@@ -611,17 +554,6 @@ public class TableService
             return Sort.by(direction, "id");
         }
         return Sort.by(direction, sortField).and(Sort.by(Sort.Direction.DESC, "id"));
-    }
-
-    /**
-     * 获取单个表的详细信息
-     *
-     * @param tid 表ID
-     * @return 视图表对象
-     */
-    public VwEtlTableWithSource findOneTableInfo(long tid)
-    {
-        return vwEtlTableWithSourceRepo.findById(tid).orElse(null);
     }
 
     // 找到所有需要采集的表
@@ -759,15 +691,6 @@ public class TableService
         return task.getDuration() == null ? 0L : task.getDuration();
     }
 
-    /**
-     * 设置任务为等待状态
-     */
-    public void setWaiting(EtlTable task)
-    {
-        task.setStatus(TableStatus.WAITING_COLLECT);
-        etlTableRepo.save(task);
-    }
-
     public void setNotCollect(EtlTable task)
     {
         task.setStatus(TableStatus.NOT_COLLECT);
@@ -812,36 +735,11 @@ public class TableService
     }
 
     /**
-     * 根据数据源ID获取可运行的任务
-     *
-     * @param sourceId 数据源ID
-     * @return 可运行的任务列表
-     */
-    public List<EtlTable> getRunnableTasks(int sourceId)
-    {
-        LocalTime switchTime = dictService.getSwitchTimeAsTime();
-        LocalTime currentTime = LocalDateTime.now().toLocalTime();
-        boolean checkTime = currentTime.isAfter(switchTime);
-        return etlTableRepo.findRunnableTasks(switchTime, currentTime, checkTime)
-            .stream()
-            .filter(t -> t.getSid() == sourceId)
-            .toList();
-    }
-
-    /**
      * 查询某个 source 下“继承调度”的可运行任务（表 startAt 为空）。
      */
     public List<EtlTable> getRunnableInheritedTasksBySource(int sourceId)
     {
         return etlTableRepo.findRunnableInheritedTasksBySource(sourceId);
-    }
-
-    /**
-     * 查询“表级覆盖调度”的可运行任务（表 startAt 等于指定时间点）。
-     */
-    public List<EtlTable> getRunnableOverrideTasksByStartAt(LocalTime startAt)
-    {
-        return etlTableRepo.findRunnableOverrideTasksByStartAt(startAt);
     }
 
     public List<EtlTable> getRunnableOverrideTasksBetween(LocalTime from, LocalTime to)

@@ -234,7 +234,7 @@ public class TableController
     @GetMapping("/{tableId}")
     public ResponseEntity<TableView> getTable(@PathVariable("tableId") long tableId)
     {
-        VwEtlTableWithSource table = tableService.findOneTableInfo(tableId);
+        VwEtlTableWithSource table = tableService.getTableView(tableId);
         if (table == null) {
             throw new ApiException(404, "Table not found");
         }
@@ -270,7 +270,7 @@ public class TableController
         EtlTable before = etlTableRepo.findById(tableId)
             .orElseThrow(() -> new ApiException(404, "Table not found"));
         tableService.restoreTable(tableId);
-        TableView after = TableView.from(tableService.findOneTableInfo(tableId));
+        TableView after = TableView.from(tableService.getTableView(tableId));
         auditRecorder.success("TABLE_RESTORED", "COLLECTION_DEFINITION", "WARNING", "ETL_TABLE",
             tableId, before.getSourceTable(), before, after);
         return ResponseEntity.ok(after);
@@ -634,18 +634,6 @@ public class TableController
             java.util.Map.of("tids", params.tids(), "status", params.status(),
                 "retryCnt", params.retryCnt()));
         return ResponseEntity.ok(1);
-    }
-
-    /**
-     * 查询表视图
-     *
-     * @param params 查询参数（查询字符串形式）
-     * @return 表视图列表
-     */
-    @GetMapping("/view")
-    public ResponseEntity<List<TableView>> listTableViews(@RequestParam Map<String, String> params)
-    {
-        return ResponseEntity.ok(new ArrayList<>());
     }
 
     /**

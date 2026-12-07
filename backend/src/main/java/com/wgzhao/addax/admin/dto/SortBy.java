@@ -1,3 +1,0 @@
-package com.wgzhao.addax.admin.dto;
-
-public record SortBy(String key, String order) {}

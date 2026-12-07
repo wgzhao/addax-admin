@@ -58,16 +58,6 @@ public class SourceService
     private final CollectionScopeService collectionScopeService;
 
     /**
-     * 获取有效数据源数量
-     *
-     * @return 有效数据源数量
-     */
-    public Integer getValidSources()
-    {
-        return etlSourceRepo.countByEnabled(true);
-    }
-
-    /**
      * 根据ID获取数据源对象
      *
      * @param sid 数据源ID

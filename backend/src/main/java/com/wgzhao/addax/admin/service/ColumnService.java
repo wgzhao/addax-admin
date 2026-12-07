@@ -596,16 +596,6 @@ public class ColumnService
     }
 
     /**
-     * 根据表 ID 删除对应的字段信息
-     *
-     * @param tableId 表ID
-     */
-    public void deleteByTid(long tableId)
-    {
-        etlColumnRepo.deleteAllByTid(tableId);
-    }
-
-    /**
      * The writer key is authoritative; target_type is only a label. A missing target falls back to
      * the RDBMS mapping instead of assuming Hive, so an unconfigured row cannot silently receive
      * Hive types.
