@@ -22,14 +22,15 @@ describe('schema-refresh-notice', () => {
   });
 
   describe('buildSingleTableRefreshNotice', () => {
-    it('maps a successful TaskResultDto to a concise Chinese success notice without raw JSON', () => {
+    it('maps a successful TaskResultDto to a structured title/text notice without raw JSON', () => {
       const notice = buildSingleTableRefreshNotice('ods.orders', {
         success: true,
         message: 'Table resources refreshed successfully ',
         durationSeconds: 0,
       });
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新成功',
+        title: '表结构更新成功',
+        text: 'ods.orders',
         color: 'success',
       });
     });
@@ -41,19 +42,21 @@ describe('schema-refresh-notice', () => {
         durationSeconds: 12,
       });
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新成功（耗时 12 秒）',
+        title: '表结构更新成功',
+        text: 'ods.orders（耗时 12 秒）',
         color: 'success',
       });
     });
 
-    it('maps a failed TaskResultDto to an error notice containing the backend reason', () => {
+    it('maps a failed TaskResultDto to an error notice containing the table and backend reason', () => {
       const notice = buildSingleTableRefreshNotice('ods.orders', {
         success: false,
         message: '目标表契约校验失败: 缺少字段 amount',
         durationSeconds: 0,
       });
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新失败: 目标表契约校验失败: 缺少字段 amount',
+        title: '表结构更新失败',
+        text: 'ods.orders：目标表契约校验失败: 缺少字段 amount',
         color: 'error',
       });
     });
@@ -65,7 +68,8 @@ describe('schema-refresh-notice', () => {
         durationSeconds: 0,
       });
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新失败',
+        title: '表结构更新失败',
+        text: 'ods.orders',
         color: 'error',
       });
     });
@@ -78,7 +82,8 @@ describe('schema-refresh-notice', () => {
         new Error('请求超时，请稍后重试')
       );
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新失败: 请求超时，请稍后重试',
+        title: '表结构更新失败',
+        text: 'ods.orders：请求超时，请稍后重试',
         color: 'error',
       });
     });
@@ -86,7 +91,8 @@ describe('schema-refresh-notice', () => {
     it('falls back cleanly on empty or unknown errors', () => {
       const notice = buildSingleTableRefreshErrorNotice('ods.orders', null);
       expect(notice).toEqual({
-        text: '「ods.orders」表结构更新失败: 未知错误',
+        title: '表结构更新失败',
+        text: 'ods.orders：未知错误',
         color: 'error',
       });
     });

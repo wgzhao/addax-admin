@@ -49,13 +49,20 @@
     z-index: 2200;
     display: flex;
     flex-direction: column;
+    align-items: flex-end;
     gap: 8px;
-    width: min(380px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
     pointer-events: none;
   }
 
+  /* Why: fit-content lets long schema.table names stay on one line up to 560px
+     without forcing short confirmations like "保存成功" into an oversized banner. */
   .notice-item {
     pointer-events: auto;
+    flex: 0 0 auto;
+    width: fit-content;
+    min-width: min(320px, calc(100vw - 32px));
+    max-width: min(560px, calc(100vw - 32px));
     box-shadow: 0 8px 24px rgba(2, 6, 23, 0.18);
     border-radius: 10px;
   }
@@ -64,6 +71,12 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
+    min-width: 0;
+  }
+
+  .notice-copy {
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .notice-icon {
@@ -81,6 +94,7 @@
     font-size: 14px;
     line-height: 1.6;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     word-break: break-word;
   }
 

@@ -1079,10 +1079,10 @@
       try {
         const response = await tableService.updateSchema({ tid: tableId });
         const notice = buildSingleTableRefreshNotice(tableLabel, response);
-        notify(notice.text, notice.color);
+        notify(notice.text, notice.color, undefined, notice.title);
       } catch (error) {
         const notice = buildSingleTableRefreshErrorNotice(tableLabel, error);
-        notify(notice.text, notice.color);
+        notify(notice.text, notice.color, undefined, notice.title);
       } finally {
         refreshingIds.value.delete(tableId);
         // Sync row status (e.g. U -> N/W or failure -> E) without resetting pagination or selection.

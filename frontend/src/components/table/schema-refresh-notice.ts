@@ -1,6 +1,7 @@
 import type { TaskResultDto } from '@/types';
 
 export interface RefreshNotice {
+  title?: string;
   text: string;
   color: 'success' | 'error';
 }
@@ -40,12 +41,13 @@ function extractErrorMessage(error: unknown): string {
 }
 
 // The single-table refresh endpoint returns a TaskResultDto JSON object rather than a UI-ready
-// Chinese message, so map it to a concise user-facing notice instead of rendering raw JSON.
+// Chinese message. Splitting status (title) from the table name / error detail (text) keeps long
+// schema.table names legible instead of mixing CJK and long identifiers mid-line.
 export function buildSingleTableRefreshNotice(
   tableLabel: string,
   response: TaskResultDto | string | null | undefined
 ): RefreshNotice {
-  const prefix = tableLabel ? `「${tableLabel}」` : '';
+  const label = tableLabel.trim();
 
   if (response && typeof response === 'object' && 'success' in response) {
     if (response.success) {
@@ -53,20 +55,48 @@ export function buildSingleTableRefreshNotice(
         typeof response.durationSeconds === 'number' && response.durationSeconds > 0
           ? `（耗时 ${response.durationSeconds} 秒）`
           : '';
+      if (label) {
+        return {
+          title: '表结构更新成功',
+          text: `${label}${duration}`,
+          color: 'success',
+        };
+      }
       return {
-        text: `${prefix}表结构更新成功${duration}`,
+        text: `表结构更新成功${duration}`,
         color: 'success',
       };
     }
     const detail = typeof response.message === 'string' ? response.message.trim() : '';
+    if (label && detail) {
+      return {
+        title: '表结构更新失败',
+        text: `${label}：${detail}`,
+        color: 'error',
+      };
+    }
+    if (detail || label) {
+      return {
+        title: '表结构更新失败',
+        text: detail || label,
+        color: 'error',
+      };
+    }
     return {
-      text: detail ? `${prefix}表结构更新失败: ${detail}` : `${prefix}表结构更新失败`,
+      text: '表结构更新失败',
       color: 'error',
     };
   }
 
+  if (label) {
+    return {
+      title: '表结构更新成功',
+      text: label,
+      color: 'success',
+    };
+  }
   return {
-    text: `${prefix}表结构更新成功`,
+    text: '表结构更新成功',
     color: 'success',
   };
 }
@@ -75,9 +105,11 @@ export function buildSingleTableRefreshErrorNotice(
   tableLabel: string,
   error: unknown
 ): RefreshNotice {
-  const prefix = tableLabel ? `「${tableLabel}」` : '';
+  const label = tableLabel.trim();
+  const detail = extractErrorMessage(error);
   return {
-    text: `${prefix}表结构更新失败: ${extractErrorMessage(error)}`,
+    title: '表结构更新失败',
+    text: label ? `${label}：${detail}` : detail,
     color: 'error',
   };
 }
