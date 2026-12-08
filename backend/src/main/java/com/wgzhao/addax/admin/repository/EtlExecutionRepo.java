@@ -1,6 +1,7 @@
 package com.wgzhao.addax.admin.repository;
 
 import com.wgzhao.addax.admin.model.EtlExecution;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -63,4 +64,22 @@ public interface EtlExecutionRepo
            AND report_received_at IS NULL
         """, nativeQuery = true)
     int claimReport(@Param("id") long id);
+
+    /**
+     * Write only the terminal fields of an execution. Merging the detached entity captured at run
+     * start overwrote {@code report_received_at} back to NULL because addax posts its report before
+     * exiting, clearing the one-shot replay gate at the end of every run.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+        UPDATE EtlExecution e
+           SET e.status = :status,
+               e.finishedAt = :finishedAt,
+               e.errorMessage = :errorMessage
+         WHERE e.id = :id
+        """)
+    int finishExecution(@Param("id") long id,
+                        @Param("status") String status,
+                        @Param("finishedAt") LocalDateTime finishedAt,
+                        @Param("errorMessage") String errorMessage);
 }
