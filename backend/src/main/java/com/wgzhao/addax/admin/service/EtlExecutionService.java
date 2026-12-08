@@ -88,10 +88,15 @@ public class EtlExecutionService
         if (execution == null || execution.getId() == null) {
             return;
         }
-        execution.setStatus(success ? SUCCEEDED : FAILED);
-        execution.setFinishedAt(LocalDateTime.now());
+        String status = success ? SUCCEEDED : FAILED;
+        LocalDateTime finishedAt = LocalDateTime.now();
+        // Targeted update instead of merging the detached start-time entity: report_received_at is
+        // stamped concurrently by /log/job-report before addax exits, and a full entity merge would
+        // overwrite it back to NULL and reopen the one-shot report gate.
+        executionRepo.finishExecution(execution.getId(), status, finishedAt, error);
+        execution.setStatus(status);
+        execution.setFinishedAt(finishedAt);
         execution.setErrorMessage(error);
-        executionRepo.save(execution);
     }
 
     /**
