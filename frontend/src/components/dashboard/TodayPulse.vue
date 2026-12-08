@@ -15,6 +15,20 @@
           <span class="legend-item"><i class="dot dot--pending" />未开始 {{ counts.pending }}</span>
         </span>
         <div class="pulse-actions">
+          <span v-if="!compact && updatedAt" class="pulse-updated">数据截至 {{ updatedAt }}</span>
+          <v-btn
+            v-if="!compact"
+            icon
+            size="x-small"
+            variant="text"
+            class="pulse-refresh"
+            :loading="refreshing"
+            aria-label="刷新数据"
+            title="刷新数据"
+            @click="refresh"
+          >
+            <v-icon size="17">mdi-refresh</v-icon>
+          </v-btn>
           <v-btn
             size="small"
             :variant="onlyUnfinished ? 'tonal' : 'outlined'"
@@ -139,8 +153,19 @@
   withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
   defineEmits<{ 'show-all': [] }>();
 
-  const { loading, rows, counts, switchLabel, cutoverPct, ticks, nowPct, nowLabel } =
-    useTodayPulse();
+  const {
+    loading,
+    refreshing,
+    updatedAt,
+    rows,
+    counts,
+    switchLabel,
+    cutoverPct,
+    ticks,
+    nowPct,
+    nowLabel,
+    refresh,
+  } = useTodayPulse();
   const onlyUnfinished = ref(false);
 
   const showNowLabel = computed(() => {
@@ -206,6 +231,16 @@
     align-items: center;
     gap: 6px;
     margin-left: auto;
+  }
+
+  .pulse-updated {
+    font-size: 12px;
+    color: var(--ds-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pulse-refresh {
+    color: var(--ds-text-2);
   }
 
   .legend-item {
