@@ -12,8 +12,12 @@ import type {
   CollectionPlanCommitResult,
   TargetContractReport,
 } from '@/types/database';
-import type { Page } from '@/types';
+import type { Page, TaskResultDto } from '@/types';
 import type { TableFilters } from '@/components/table/filter-fields';
+
+// Single-table refresh runs synchronously (source metadata, target DDL, and
+// incremental `__max__*` position queries) and routinely exceeds the 5s default timeout.
+export const TABLE_REFRESH_TIMEOUT_MS = 600000;
 
 const asList = (values: (string | number)[]): string | undefined =>
   values.length ? values.join(',') : undefined;
@@ -233,26 +237,30 @@ class TableService {
     ) as unknown as Promise<string>;
   }
 
-  updateSingleTable(id: number): Promise<Map<string, any>> {
+  updateSingleTable(id: number, timeout = TABLE_REFRESH_TIMEOUT_MS): Promise<TaskResultDto> {
     return Requests.post(
       `${this.prefix}/${id}/actions/refresh`,
       {},
-      { timeout: 600000 }
-    ) as unknown as Promise<Map<string, any>>;
+      { timeout }
+    ) as unknown as Promise<TaskResultDto>;
   }
+
   // 更新表结构
-  updateSchema(params: { mode?: string; tid?: number }): Promise<string> {
+  updateSchema(params: { tid: number; timeout?: number }): Promise<TaskResultDto>;
+  updateSchema(params: { mode?: string }): Promise<string | void>;
+  updateSchema(params: {
+    mode?: string;
+    tid?: number;
+    timeout?: number;
+  }): Promise<TaskResultDto | string | void> {
     if (params.tid) {
-      return Requests.post(
-        `${this.prefix}/${params.tid}/actions/refresh`,
-        {}
-      ) as unknown as Promise<string>;
+      return this.updateSingleTable(params.tid, params.timeout);
     }
     return Requests.post(
       `${this.prefix}/actions/refresh`,
       {},
       { params: { mode: params.mode } }
-    ) as unknown as Promise<string>;
+    ) as unknown as Promise<string | void>;
   }
 
   // 批量更新表状态

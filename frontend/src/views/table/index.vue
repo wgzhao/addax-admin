@@ -170,10 +170,7 @@
             <template #activator="{ props: menuProps }">
               <v-btn
                 v-bind="menuProps"
-                :class="[
-                  'ds-filters__status',
-                  { 'ds-filters__status--active': activeCount },
-                ]"
+                :class="['ds-filters__status', { 'ds-filters__status--active': activeCount }]"
                 variant="outlined"
                 height="40"
                 title="按更多条件筛选"
@@ -371,11 +368,7 @@
           <!-- The target endpoint used to be visible only on the detail page; show it here so a
                list row answers "where does this land" without a click. -->
           <span class="ds-cell-meta ds-target-line">
-            <v-chip
-              size="x-small"
-              :color="targetFamilyColor(item.targetType)"
-              variant="tonal"
-            >
+            <v-chip size="x-small" :color="targetFamilyColor(item.targetType)" variant="tonal">
               {{ targetFamilyLabel(item.targetType) }}
             </v-chip>
             <span class="ds-ellipsis" :title="item.targetName || '未指定目标端'">
@@ -420,7 +413,7 @@
           </v-tooltip>
           <v-tooltip
             v-if="authStore.canOperateSource(item.sid) && !item.retiredAt"
-            text="更新表结构"
+            :text="refreshingIds.has(item.id) ? '正在更新表结构...' : '更新表结构'"
             location="top"
           >
             <template #activator="{ props: activatorProps }">
@@ -429,6 +422,8 @@
                 size="small"
                 class="mr-2"
                 icon="mdi-database-refresh"
+                :loading="refreshingIds.has(item.id)"
+                :disabled="refreshingIds.has(item.id)"
                 :aria-label="`更新表结构 ${item.sourceTable || item.id}`"
                 v-bind="activatorProps"
                 @click="updateSchema(item)"
@@ -556,6 +551,13 @@
     targetFamilyColor,
     targetFamilyLabel,
   } from '@/components/table/filter-fields';
+  import {
+    buildBatchSchemaRefreshErrorNotice,
+    buildBatchSchemaRefreshNotice,
+    buildSingleTableRefreshErrorNotice,
+    buildSingleTableRefreshNotice,
+    formatTableLabel,
+  } from '@/components/table/schema-refresh-notice';
   import { filtersToQuery, queryToFilters, useTableFilters } from '@/composables/useTableFilters';
   import { debounce } from '@/utils/debounce';
   import { createSort } from '@/utils/';
@@ -919,8 +921,7 @@
     history: 'push' | 'replace' = 'push'
   ) => {
     loading.value = true;
-    const sliceChanged =
-      page !== lastLoaded.value.page || itemsPerPage !== lastLoaded.value.size;
+    const sliceChanged = page !== lastLoaded.value.page || itemsPerPage !== lastLoaded.value.size;
     if (history === 'replace') {
       // A URL-driven reload owns the slice immediately, so a second update:options emission for the
       // same page cannot look like a navigation and push a duplicate history entry.
@@ -938,9 +939,7 @@
       groupBySource.value = false;
       localStorage.setItem(GROUP_KEY, 'false');
     }
-    const effectiveSort = groupBySource.value
-      ? { sortField: 'name', sortOrder: 'asc' }
-      : sortParam;
+    const effectiveSort = groupBySource.value ? { sortField: 'name', sortOrder: 'asc' } : sortParam;
 
     tableService
       .fetchTableList(page - 1, itemsPerPage, filters, effectiveSort)
@@ -987,7 +986,11 @@
       const incomingSize = Number(query.size) > 0 ? Number(query.size) : 15;
       const sameFilters =
         JSON.stringify(filtersToQuery(incoming)) === JSON.stringify(filtersToQuery(filters));
-      if (sameFilters && incomingPage === currentPage.value && incomingSize === currPageSize.value) {
+      if (
+        sameFilters &&
+        incomingPage === currentPage.value &&
+        incomingSize === currPageSize.value
+      ) {
         return;
       }
       Object.assign(filters, incoming);
@@ -1064,26 +1067,42 @@
     }
   );
 
-  function updateSchema(item: any | null) {
-    let params: { mode?: string; tid?: number } = {};
-    if (typeof item === 'string' && item === 'all') {
-      params.mode = 'all';
-    } else if (item && typeof item === 'object' && item.id) {
-      params.tid = item.id;
-    } else {
-      params.mode = 'need';
+  // Track in-flight single-table refreshes because synchronous `__max__*` lookups can take >5s.
+  const refreshingIds = ref<Set<number>>(new Set());
+
+  async function updateSchema(item: any | null) {
+    if (item && typeof item === 'object' && item.id) {
+      const tableId = Number(item.id);
+      if (refreshingIds.value.has(tableId)) return;
+      const tableLabel = formatTableLabel(item);
+      refreshingIds.value.add(tableId);
+      try {
+        const response = await tableService.updateSchema({ tid: tableId });
+        const notice = buildSingleTableRefreshNotice(tableLabel, response);
+        notify(notice.text, notice.color, undefined, notice.title);
+      } catch (error) {
+        const notice = buildSingleTableRefreshErrorNotice(tableLabel, error);
+        notify(notice.text, notice.color, undefined, notice.title);
+      } finally {
+        refreshingIds.value.delete(tableId);
+        // Sync row status (e.g. U -> N/W or failure -> E) without resetting pagination or selection.
+        tableService
+          .fetchTableDetail(tableId)
+          .then(updated => handleRecordUpdate(updated))
+          .catch(() => {});
+      }
+      return;
     }
 
-    tableService
-      .updateSchema(params)
-      .then(response => {
-        const message = response || '表结构更新任务已启动';
-        notify(message, 'success', 3000, 'mdi-check-circle');
-      })
-      .catch(error => {
-        const errorMsg = error || '更新失败';
-        notify('更新失败: ' + errorMsg, 'error', 4000, 'mdi-alert-circle');
-      });
+    const mode: 'need' | 'all' = item === 'all' ? 'all' : 'need';
+    try {
+      const response = await tableService.updateSchema({ mode });
+      const notice = buildBatchSchemaRefreshNotice(mode, response);
+      notify(notice.text, notice.color);
+    } catch (error) {
+      const notice = buildBatchSchemaRefreshErrorNotice(mode, error);
+      notify(notice.text, notice.color);
+    }
   }
 
   const confirmUpdateAllDialog = ref(false);

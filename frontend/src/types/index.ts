@@ -9,3 +9,10 @@ export interface Page<T> {
   content: T[];
   totalElements: number;
 }
+
+// Mirrors backend TaskResultDto returned by synchronous table/task actions.
+export interface TaskResultDto {
+  success: boolean;
+  message: string;
+  durationSeconds: number;
+}
