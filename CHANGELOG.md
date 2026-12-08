@@ -1,5 +1,37 @@
 # Changelog
 
+## 4.10.2
+
+### Changed
+
+- 日志列表改为轻量投影：`GET /log/addax` 不再返回 `log` 正文，`pageSize=-1` 上限 200；新增 `GET /log/addax/{id}/content` 按需读取正文，前端日志列表改为「查看」按钮（原内联最近 10 行预览下线）。
+- 鉴权与审计热路径优化：JWT 只验签一次，账号状态按 10s TTL 缓存（账号变更即时失效并广播到其他节点），401 不再创建 HttpSession；审计的失败/拒绝事件改为有界队列批量异步写入，队列满时丢弃并记录。
+- 维护与保留任务改为 master-only 并按批自动提交；新增已解决告警事件的保留清理。
+- 切日刷新轮次内复用 JDBC 连接（线程内按端点复用，轮次外保持原行为），并为 PostgreSQL、SQL Server、ClickHouse、Oracle 补充连接/读取超时。
+- 调度分池：派发、租约/心跳维护与租约续期使用独立线程池，阻塞的进程/管道 IO 迁移到虚拟线程；移除无效的 PostgreSQL LISTEN 长连接。
+- 后端结构性重构（不改变接口与行为）：拆分任务队列、任务服务、日志上报三个大类为 `MasterJobDispatcher`、`WorkerJobRunner`、`EtlExecutionPipeline`、`AddaxProcessRunner`、`JobReportService`、`FillbackService`、`DayCutRefreshService`；收敛目标端适配器/调度器/DDL 骨架；清理死代码与未使用 Maven 依赖。
+- 后端日志统一为 ASCII 英文并补充定位上下文（tid、db.table、method/uri、instanceId）；用户可见的 API 响应、告警与 `etl_jour` 文案仍为中文。
+
+### Fixed
+
+- 修复 issue #192 确认的九个后端缺陷：`@Async` 自调用失效、分区 Hive 表指纹漂移、23:59 业务日期回退、配置保存的字符串引用比较与 null NPE、Redis 缺失 `SWITCH_TIME`/`BIZ_DATE` 时的 NPE、`resetQueue` 读取不存在的 `queueSize`、启动时未对账 `EtlTableView` 视图定义、Hive 表注释 DDL 未转义、Java 21 HttpClient 线程与 cacerts 泄漏。
+- Hive 字符串字面量与注释改用反斜杠转义（Hive 不识别 ANSI 双写单引号，会静默丢失撇号）。
+- Oracle 采集源按 schema/OWNER 列出命名空间并按所选 schema 读取列，修复源库列表为空、无法新增采集表。
+- 执行结束时保留 `report_received_at`，避免完成后报告 token 可再次重放，同时不再重写大字段快照。
+- 修复 P0 N+1：派发循环预载表 sid 与源并发、采集路由快照单次查询、类型映射 60s 缓存并通过 Redis 广播失效、PostgreSQL/Oracle/DB2/ClickHouse 表元数据单次查询。
+- 数据洞察查询瘦身：视图只 join 一次，源耗时按最近业务日期窗口收敛；补齐 `etl_statistic`、`addax_log`、`etl_jour`、`etl_execution`、`etl_failure`、`audit_event`、`alert_delivery` 的索引并删除冗余索引（V0008）。
+- 首页「今日运行」时间线跟随分钟刷新，跨标签页/路由返回自动同步，修复刷新后时间线与进度冻结。
+- 单表结构刷新显示格式化结果（不再渲染原始 JSON），超时提升到 600s，行内 loading 防重复点击；通知宽度自适应 320–560px。
+
+### 升级提示
+
+- 新增迁移 V0008（索引）与 V0009（删除 `leader_election`、`notification`、`groups`、`group_authorities`、`group_members` 及 4 个序列）。V0009 不可逆，升级前请备份数据库，迁移在应用启动时自动执行。
+- V0008 的索引在迁移事务内构建，表较大时启动会变慢，升级窗口请避开采集高峰。
+- `GET /log/addax` 响应不再包含 `log` 字段，列表页大小上限 200；需要正文请调用 `GET /log/addax/{id}/content`。
+- 遗留的 5 个 `/monitor/insight/*` 与 9 个 `/dashboard/*` 接口返回 404；前端已不再调用，如有外部脚本请迁移到 `/monitor/insights`。
+- 后端日志改为英文关键字，日志采集/告警规则如按中文匹配需调整。
+- 无破坏性 API 变更；升级后端 jar 与前端静态资源即可。
+
 ## 4.10.1
 
 ### Fixed
