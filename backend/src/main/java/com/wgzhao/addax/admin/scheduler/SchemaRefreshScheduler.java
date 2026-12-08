@@ -3,9 +3,9 @@ package com.wgzhao.addax.admin.scheduler;
 import com.wgzhao.addax.admin.common.Constants;
 import com.wgzhao.addax.admin.dto.DayCutOutcome;
 import com.wgzhao.addax.admin.redis.MasterElectionService;
+import com.wgzhao.addax.admin.service.DayCutRefreshService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.SystemConfigService;
-import com.wgzhao.addax.admin.service.TaskService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.TaskScheduler;
@@ -27,7 +27,7 @@ public class SchemaRefreshScheduler
     private final TaskScheduler taskScheduler;
     private final DictService dictService;
     private final SystemConfigService configService;
-    private final TaskService taskService;
+    private final DayCutRefreshService dayCutRefreshService;
     private final StringRedisTemplate stringRedisTemplate;
 
     private volatile ScheduledFuture<?> scheduledFuture;
@@ -36,14 +36,14 @@ public class SchemaRefreshScheduler
     private volatile boolean retryScheduled;
 
     public SchemaRefreshScheduler(TaskScheduler taskScheduler, DictService dictService,
-        SystemConfigService configService, TaskService taskService, MasterElectionService electionService,
-        StringRedisTemplate stringRedisTemplate)
+        SystemConfigService configService, DayCutRefreshService dayCutRefreshService,
+        MasterElectionService electionService, StringRedisTemplate stringRedisTemplate)
     {
         super(electionService);
         this.taskScheduler = taskScheduler;
         this.dictService = dictService;
         this.configService = configService;
-        this.taskService = taskService;
+        this.dayCutRefreshService = dayCutRefreshService;
         this.stringRedisTemplate = stringRedisTemplate;
     }
 
@@ -104,7 +104,7 @@ public class SchemaRefreshScheduler
     {
         log.info("Schema refresh triggered");
         try {
-            DayCutOutcome outcome = taskService.updateParams();
+            DayCutOutcome outcome = dayCutRefreshService.runDayCutRefresh();
             if (outcome.skipped()) {
                 // Another run holds the lock or this node lost the master role mid-flight;
                 // a retry would only collide with the run that is already in progress.

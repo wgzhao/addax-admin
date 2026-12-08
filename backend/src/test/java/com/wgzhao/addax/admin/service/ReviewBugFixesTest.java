@@ -5,8 +5,6 @@ import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.model.EtlColumn;
 import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.SysItem;
-import com.wgzhao.addax.admin.redis.MasterElectionService;
-import com.wgzhao.addax.admin.redis.RedisLockService;
 import com.wgzhao.addax.admin.repository.EtlColumnRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
@@ -142,17 +140,10 @@ class ReviewBugFixesTest
             mock(TableService.class),
             mock(JdbcTemplate.class),
             mock(EtlJourService.class),
-            mock(SystemConfigService.class),
             mock(ExecutionManager.class),
             mock(StringRedisTemplate.class),
             mock(ObjectMapper.class),
-            mock(RedisLockService.class),
-            mock(MasterElectionService.class),
-            mock(EtlJobQueueService.class),
-            mock(TargetAdapterRegistry.class),
-            mock(SourceAdapterRegistry.class),
-            mock(DayCutAlerter.class),
-            mock(DailyBatchService.class)
+            mock(EtlJobQueueService.class)
         );
 
         String message = taskService.resetQueue();

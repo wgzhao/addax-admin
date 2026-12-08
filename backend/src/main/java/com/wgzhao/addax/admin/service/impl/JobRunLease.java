@@ -23,7 +23,56 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 final class JobRunLease
 {
-    /** Timing is owned by the queue manager so its startup validation and the lease agree. */
+    // The lease is the ownership fence: a running row may only be re-dispatched after its lease
+    // expires, and the owner renews it every RENEW_INTERVAL_SECONDS. Keeping the lease short bounds
+    // crash recovery; keeping it longer than the renewal interval tolerates brief DB/GC stalls.
+    static final int DEFAULT_LEASE_SECONDS = 120;
+    // Provisional lease granted at claim time, before delivery is confirmed. A job whose assignment
+    // message is lost (master crash between claim and publish, dead subscription, reconnect gap) is
+    // recovered by the lease sweep instead of stranding. The worker extends it to DEFAULT_LEASE_SECONDS
+    // at execution start; the gap between the two values is what lets releaseClaim() distinguish an
+    // undelivered claim from one the worker already confirmed.
+    static final int CLAIM_LEASE_SECONDS = 60;
+    static final int RELEASE_GUARD_SECONDS = DEFAULT_LEASE_SECONDS - 30;
+    static final int RENEW_INTERVAL_SECONDS = 20;
+    // Conservative fencing: if ownership cannot be confirmed for three consecutive renewals
+    // (database down, network partition), kill the local addax process. This happens well before
+    // the lease expires, so no successor can start while the old process is still writing.
+    static final int RENEW_FAILURE_TOLERANCE = 3;
+    static final int LEASE_SWEEP_INTERVAL_SECONDS = 10;
+
+    static final Settings DEFAULT_SETTINGS =
+        new Settings(DEFAULT_LEASE_SECONDS, RENEW_INTERVAL_SECONDS, RENEW_FAILURE_TOLERANCE);
+
+    /**
+     * The duplicate-prevention guarantee depends on these relations. They live in two classes
+     * (the lease policy and the process wrapper), so a tuning change must fail at startup instead
+     * of silently opening a window where a successor can claim a row before the old process is dead.
+     */
+    static void validatePolicy()
+    {
+        if (CLAIM_LEASE_SECONDS >= DEFAULT_LEASE_SECONDS || RELEASE_GUARD_SECONDS <= CLAIM_LEASE_SECONDS) {
+            throw new IllegalStateException("Invalid lease policy: a provisional claim must be "
+                + "distinguishable from a confirmed one (claim=" + CLAIM_LEASE_SECONDS
+                + "s, confirmed=" + DEFAULT_LEASE_SECONDS + "s, releaseGuard=" + RELEASE_GUARD_SECONDS + "s)");
+        }
+        if (RENEW_INTERVAL_SECONDS * RENEW_FAILURE_TOLERANCE >= ProcessGuard.LEASE_FRESHNESS_SECONDS) {
+            throw new IllegalStateException("Invalid lease policy: Java fence ("
+                + (RENEW_INTERVAL_SECONDS * RENEW_FAILURE_TOLERANCE) + "s) must fire before the wrapper "
+                + "kills a stale run (" + ProcessGuard.LEASE_FRESHNESS_SECONDS + "s)");
+        }
+        if (ProcessGuard.LEASE_FRESHNESS_SECONDS >= DEFAULT_LEASE_SECONDS) {
+            throw new IllegalStateException("Invalid lease policy: the wrapper stale threshold ("
+                + ProcessGuard.LEASE_FRESHNESS_SECONDS + "s) must be below the lease ("
+                + DEFAULT_LEASE_SECONDS + "s)");
+        }
+        log.info("Lease policy: claim={}s confirmed={}s renew={}s fenceAfter={}s wrapperStale={}s sweep={}s",
+            CLAIM_LEASE_SECONDS, DEFAULT_LEASE_SECONDS, RENEW_INTERVAL_SECONDS,
+            RENEW_INTERVAL_SECONDS * RENEW_FAILURE_TOLERANCE, ProcessGuard.LEASE_FRESHNESS_SECONDS,
+            LEASE_SWEEP_INTERVAL_SECONDS);
+    }
+
+    /** Timing is owned by the lease policy so startup validation and runtime agree. */
     record Settings(int leaseSeconds, int renewIntervalSeconds, int failureTolerance)
     {
     }
