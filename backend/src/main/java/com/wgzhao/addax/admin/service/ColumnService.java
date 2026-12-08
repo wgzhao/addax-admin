@@ -586,9 +586,9 @@ public class ColumnService
                 result.add("`" + colName + "` " + col.getTargetTypeFull());
             }
             else {
-                // Normalize whitespace/newlines and escape single quotes for SQL string literal
+                // Normalize whitespace/newlines and use Hive backslash escaping (ANSI '' drops apostrophes)
                 comment = comment.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
-                comment = comment.replace("'", "''");
+                comment = comment.replace("\\", "\\\\").replace("'", "\\'");
                 result.add("`" + colName + "` " + col.getTargetTypeFull() + " COMMENT '" + comment + "'");
             }
         }

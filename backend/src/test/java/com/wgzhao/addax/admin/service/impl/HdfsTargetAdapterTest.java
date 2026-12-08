@@ -32,20 +32,20 @@ class HdfsTargetAdapterTest
     }
 
     @Test
-    void escapesQuotesBracesNewlinesAndNullInCreateTableComment()
+    void escapesQuotesBackslashesBracesNewlinesAndNullInCreateTableComment()
     {
         String ddl = HdfsTargetAdapter.buildCreateTableSql(
             "ods",
             "orders",
             List.of("`id` bigint"),
-            "O'Reilly {0}\nline2",
+            "O'Reilly \\ {0}\nline2",
             List.of(new TargetOptions.HdfsPartitionBinding("logdate", "BIZ_DATE", "yyyyMMdd", null)),
             "ORC",
             "/ods",
             "ZLIB"
         );
 
-        assertTrue(ddl.contains(") comment 'O''Reilly {0} line2'"));
+        assertTrue(ddl.contains(") comment 'O\\'Reilly \\\\ {0} line2'"));
         assertTrue(ddl.contains("partitioned by ( `logdate` string )"));
         assertTrue(ddl.contains("location '/ods/ods/orders'"));
 

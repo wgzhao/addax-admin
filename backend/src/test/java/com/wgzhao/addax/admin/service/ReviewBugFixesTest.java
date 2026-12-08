@@ -2,10 +2,12 @@ package com.wgzhao.addax.admin.service;
 
 import com.wgzhao.addax.admin.common.CalendarType;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
+import com.wgzhao.addax.admin.model.EtlColumn;
 import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.SysItem;
 import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.redis.RedisLockService;
+import com.wgzhao.addax.admin.repository.EtlColumnRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
@@ -220,5 +222,34 @@ class ReviewBugFixesTest
         {
             service.closeHttpClient();
         }
+    }
+
+    @Test
+    void hiveColumnDdlUsesBackslashEscapingForComments()
+    {
+        ColumnMappingService mappingService = mock(ColumnMappingService.class);
+        EtlColumn column = new EtlColumn();
+        column.setColumnName("note");
+        column.setTargetTypeFull("string");
+        column.setColComment("O'Reilly \\ path\nline2");
+        when(mappingService.resolve(42L)).thenReturn(List.of(
+            new ColumnMappingService.ResolvedColumnMapping(1L, "note", "note", 1, true, column, null)
+        ));
+
+        ColumnService columnService = new ColumnService(
+            mock(EtlColumnRepo.class),
+            mappingService,
+            mock(EtlJourService.class),
+            mock(SourceAdapterRegistry.class),
+            mock(VwEtlTableWithSourceRepo.class),
+            mock(SchemaChangeLogService.class),
+            mock(AlertService.class),
+            mock(ObjectMapper.class)
+        );
+
+        assertEquals(
+            List.of("`note` string COMMENT 'O\\'Reilly \\\\ path line2'"),
+            columnService.getHiveColumnsAsDDL(42L)
+        );
     }
 }

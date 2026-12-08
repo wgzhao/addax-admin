@@ -135,7 +135,7 @@ public class HdfsTargetAdapter
             return "";
         }
         String c = v.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
-        return c.replace("'", "''");
+        return escapeSqlLiteral(c);
     }
 
     private static String escapeIdentifier(String identifier)
@@ -143,9 +143,13 @@ public class HdfsTargetAdapter
         return identifier == null ? "" : identifier.replace("`", "``");
     }
 
+    /**
+     * Hive uses backslash escapes for string literals; ANSI doubled quotes ({@code ''}) are not
+     * treated as an escaped apostrophe and silently drop the quote inside COMMENT clauses.
+     */
     private static String escapeSqlLiteral(String value)
     {
-        return value == null ? "" : value.replace("'", "''");
+        return value == null ? "" : value.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     /**
@@ -267,8 +271,8 @@ public class HdfsTargetAdapter
         VwEtlTableWithSource table, List<PartitionValue> partitions)
     {
         String spec = partitions.stream()
-            .map(partition -> "`" + partition.name().replace("`", "``") + "`='"
-                + partition.value().replace("'", "''") + "'")
+            .map(partition -> "`" + escapeIdentifier(partition.name()) + "`='"
+                + escapeSqlLiteral(partition.value()) + "'")
             .collect(java.util.stream.Collectors.joining(", "));
         String sql = String.format("ALTER TABLE `%s`.`%s` ADD IF NOT EXISTS PARTITION (%s)",
             table.getTargetDb(), table.getTargetTable(), spec);
@@ -820,7 +824,7 @@ public class HdfsTargetAdapter
 
     private boolean hiveTableExistsLike(Statement stmt, String db, String table) throws SQLException
     {
-        String escaped = table.replace("'", "''");
+        String escaped = escapeSqlLiteral(table);
         try (var rs = stmt.executeQuery(String.format("SHOW TABLES IN `%s` LIKE '%s'", db, escaped)))
         {
             return rs.next();
