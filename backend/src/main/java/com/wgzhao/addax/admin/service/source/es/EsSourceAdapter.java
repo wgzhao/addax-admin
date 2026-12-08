@@ -310,7 +310,7 @@ public class EsSourceAdapter
         }
         if (!customConfig.isObject())
         {
-            log.warn("Elasticsearch reader 插件配置必须是 JSON 对象，tid={}", table.getId());
+            log.warn("Invalid Elasticsearch reader plugin config: expected JSON object, tid={}", table.getId());
             return;
         }
         customConfig.properties().forEach(entry -> {
@@ -321,7 +321,8 @@ public class EsSourceAdapter
                 case "search" -> mergeSearch(readerParameter, value, dateValues);
                 case "query" -> mergeQuery(readerParameter, value, dateValues);
                 case "column" -> log.warn(
-                    "reader_plugin_config 覆盖 column 会破坏 Elasticsearch 位置映射，tid={}", table.getId());
+                    "Ignoring column override in reader_plugin_config (breaks Elasticsearch positional mapping), tid={}",
+                    table.getId());
                 default -> readerParameter.set(key, value);
             }
         });

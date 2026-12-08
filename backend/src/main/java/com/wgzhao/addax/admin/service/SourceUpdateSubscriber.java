@@ -41,15 +41,16 @@ public class SourceUpdateSubscriber implements MessageListener
             log.info("Subscribed to redis source update channel {}", REDIS_SOURCE_UPDATE_CHANNEL);
         }
         catch (Exception e) {
-            log.warn("Failed to subscribe to source update channel", e);
+            log.warn("Failed to subscribe to source update channel {}", REDIS_SOURCE_UPDATE_CHANNEL, e);
         }
     }
 
     @Override
     public void onMessage(@NonNull Message message, byte[] pattern)
     {
+        String body = null;
         try {
-            String body = new String(message.getBody());
+            body = new String(message.getBody());
             long sourceId = -1;
             try {
                 sourceId = Long.parseLong(body.trim());
@@ -83,7 +84,7 @@ public class SourceUpdateSubscriber implements MessageListener
             }
         }
         catch (Exception e) {
-            log.error("Failed to handle source update message", e);
+            log.error("Failed to handle source update message, payload={}", body, e);
         }
     }
 }

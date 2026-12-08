@@ -74,16 +74,20 @@ public class StateConsistencyChecker
     {
         List<WorkerInfo> workers = heartbeatService.getAliveWorkers();
         List<String> findings = new ArrayList<>();
+        List<String> logFindings = new ArrayList<>();
         long heartbeatRunning = 0;
         for (WorkerInfo worker : workers) {
             heartbeatRunning += worker.running();
             if (worker.running() < 0) {
                 findings.add("节点 " + worker.host() + " 全局 running 计数为 " + worker.running());
+                logFindings.add("node=" + worker.host() + " negative global running=" + worker.running());
             }
             Map<Integer, Integer> negative = worker.sourceRunningNegative();
             if (negative != null) {
-                negative.forEach((sid, count) ->
-                    findings.add("节点 " + worker.host() + " 源 " + sid + " running 计数为 " + count));
+                negative.forEach((sid, count) -> {
+                    findings.add("节点 " + worker.host() + " 源 " + sid + " running 计数为 " + count);
+                    logFindings.add("node=" + worker.host() + " sid=" + sid + " negative running=" + count);
+                });
             }
         }
 
@@ -91,6 +95,7 @@ public class StateConsistencyChecker
         int leakedLeases = count(LEAKED_LEASE_SQL);
         if (leakedLeases > 0) {
             findings.add("队列中 " + leakedLeases + " 条 running 行的租约已过期超过 2 分钟");
+            logFindings.add("leakedLeases=" + leakedLeases + " (>2m expired)");
         }
 
         boolean mismatch = queueRunning != heartbeatRunning;
@@ -99,6 +104,8 @@ public class StateConsistencyChecker
             if (mismatchStreak >= MISMATCH_STREAK_THRESHOLD) {
                 findings.add("队列 running 行数 " + queueRunning + " 与心跳 running 合计 "
                     + heartbeatRunning + " 不一致（连续 " + mismatchStreak + " 次检查）");
+                logFindings.add("running mismatch queue=" + queueRunning
+                    + " heartbeat=" + heartbeatRunning + " streak=" + mismatchStreak);
             }
             else {
                 log.info("State consistency mismatch observed once (queue={}, heartbeat={}); waiting for the next check",
@@ -116,7 +123,7 @@ public class StateConsistencyChecker
             data.put("leakedLeases", String.valueOf(leakedLeases));
             data.put("nodes", String.valueOf(workers.size()));
             String message = String.join("；", findings);
-            log.warn("State consistency alert: {}", message);
+            log.warn("State consistency alert (nodes={}): {}", workers.size(), String.join("; ", logFindings));
             alertDispatcher.publishSystemCondition(EVENT_KEY, "集群状态一致性告警", message, data);
             return;
         }

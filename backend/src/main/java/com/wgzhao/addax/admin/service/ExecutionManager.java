@@ -54,7 +54,7 @@ public class ExecutionManager
             log.info("Subscribed to redis kill channel {}", KILL_CHANNEL);
         }
         catch (Exception e) {
-            log.warn("Failed to subscribe to kill channel", e);
+            log.warn("Failed to subscribe to kill channel {}", KILL_CHANNEL, e);
         }
     }
 
@@ -157,8 +157,9 @@ public class ExecutionManager
     @Override
     public void onMessage(@NonNull Message message, byte[] pattern)
     {
+        String body = null;
         try {
-            String body = new String(message.getBody());
+            body = new String(message.getBody());
             // expected payload: jobId as number or JSON {jobId:123}
             long jobId = -1;
             try {
@@ -186,7 +187,7 @@ public class ExecutionManager
             }
         }
         catch (Exception e) {
-            log.error("Failed to handle kill message", e);
+            log.error("Failed to handle kill message, payload={}", body, e);
         }
     }
 
@@ -195,13 +196,16 @@ public class ExecutionManager
     {
         // A graceful stop must not leave addax processes behind: a restarted admin would otherwise
         // re-dispatch the same queue row while the old process is still writing to the target.
-        for (ConcurrentHashMap<Long, ProcessHolder> holders : running.values()) {
-            for (ProcessHolder holder : holders.values()) {
+        for (Map.Entry<Long, ConcurrentHashMap<Long, ProcessHolder>> tableEntry : running.entrySet()) {
+            long tid = tableEntry.getKey();
+            for (Map.Entry<Long, ProcessHolder> execEntry : tableEntry.getValue().entrySet()) {
+                ProcessHolder holder = execEntry.getValue();
                 try {
                     ProcessGuard.destroyTree(holder.process());
                 }
                 catch (Exception e) {
-                    log.warn("Failed to terminate pid={} on shutdown", holder.pid(), e);
+                    log.warn("Failed to terminate tid={} execution={} pid={} on shutdown",
+                        tid, execEntry.getKey(), holder.pid(), e);
                 }
             }
         }

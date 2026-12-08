@@ -149,7 +149,8 @@ public class FillbackService
                     + "），补采无法按天归属数据：补采某天会把那天至今天的全部数据写入该天分区，"
                     + "之后的日期将采不到数据。断档数据不会丢失，下一次正常调度会把新增数据写入当天分区；"
                     + "若业务必须按天回溯，请先把过滤条件改为含日期列的条件再补采";
-                log.warn("Fillback rejected for {}: {}", tableLabel, reason);
+                log.warn("Fillback rejected: tid={} ({}), reason=watermark incremental filter ({})",
+                    tid, tableLabel, tableView.getFilter().trim());
                 details.add(new FillbackResultDto.Detail(tid, tableLabel, List.of(), 0, true, reason));
                 skipped += targetDates.size();
                 continue;
@@ -160,7 +161,7 @@ public class FillbackService
             // is judged by its own business date column rather than by a leftover partition attribute.
             if (!targetAdapterRegistry.resolve(tableView).hasDateDimension(tableView)) {
                 String reason = "该表没有可用的日期维度（HDFS 分区字段或 RDBMS 快照业务日期列），不支持补数";
-                log.warn("Fillback rejected for {}: {}", tableLabel, reason);
+                log.warn("Fillback rejected: tid={} ({}), reason=no date dimension on target", tid, tableLabel);
                 details.add(new FillbackResultDto.Detail(tid, tableLabel, List.of(), 0, true, reason));
                 skipped += targetDates.size();
                 continue;

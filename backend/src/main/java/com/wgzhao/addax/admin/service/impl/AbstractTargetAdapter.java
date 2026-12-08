@@ -142,21 +142,23 @@ public abstract class AbstractTargetAdapter
     {
         EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, ddl);
         try (Statement stmt = conn.createStatement()) {
-            log.info("apply {} alter: {}", getType().toLowerCase(java.util.Locale.ROOT), ddl);
+            log.info("Applying {} alter for tid={} ({}.{}): {}",
+                getType().toLowerCase(java.util.Locale.ROOT), etlTable.getId(),
+                etlTable.getTargetDb(), etlTable.getTargetTable(), ddl);
             stmt.execute(ddl);
             jourService.successJour(jour);
         }
         catch (SQLException e) {
-            log.error("Failed to apply {} alter for {}.{}: {}", getType(), etlTable.getTargetDb(),
-                etlTable.getTargetTable(), ddl, e);
+            log.error("Failed to apply {} alter for tid={} ({}.{}): {}", getType(), etlTable.getId(),
+                etlTable.getTargetDb(), etlTable.getTargetTable(), ddl, e);
             jourService.failJour(jour, e.getMessage());
-            warnTarget(etlTable, getType() + " 目标表变更失败 " + ddl + ": " + e.getMessage());
         }
     }
 
     protected void warnTarget(VwEtlTableWithSource etlTable, String message)
     {
-        log.warn("{} target table {}: {}", getType(), etlTable.getId(), message);
+        log.warn("{} target tid={} ({}.{}): {}", getType(), etlTable.getId(),
+            etlTable.getTargetDb(), etlTable.getTargetTable(), message);
     }
 
     protected static String activeName(EtlColumn column)

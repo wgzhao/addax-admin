@@ -179,7 +179,8 @@ public class SourceService
                 REDIS_SOURCE_UPDATE_CHANNEL);
         }
         catch (Exception e) {
-            log.warn("Failed to publish source schedule change to redis: {}", e.getMessage());
+            log.warn("Failed to publish source schedule change for sourceId={} to channel {}: {}",
+                sourceId, REDIS_SOURCE_UPDATE_CHANNEL, e.getMessage());
         }
     }
 

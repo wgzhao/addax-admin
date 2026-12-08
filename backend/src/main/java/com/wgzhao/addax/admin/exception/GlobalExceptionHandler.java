@@ -1,6 +1,7 @@
 package com.wgzhao.addax.admin.exception;
 
 import com.wgzhao.addax.admin.dto.ApiResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -26,7 +27,7 @@ public class GlobalExceptionHandler
 
     @ExceptionHandler(ApiException.class)
     @ResponseBody
-    public ResponseEntity<ApiResponse<Object>> handleApiException(ApiException ex)
+    public ResponseEntity<ApiResponse<Object>> handleApiException(ApiException ex, HttpServletRequest request)
     {
         HttpStatus status = switch (ex.getCode()) {
             case 400 -> HttpStatus.BAD_REQUEST;
@@ -35,7 +36,14 @@ public class GlobalExceptionHandler
             case 409 -> HttpStatus.CONFLICT;
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
-        log.warn("ApiException: code={}, message={}", ex.getCode(), ex.getMessage(), ex);
+        if (status.is5xxServerError()) {
+            log.error("ApiException: code={} method={} uri={}", ex.getCode(),
+                request.getMethod(), request.getRequestURI(), ex);
+        }
+        else {
+            log.warn("ApiException: code={} method={} uri={}", ex.getCode(),
+                request.getMethod(), request.getRequestURI());
+        }
         return new ResponseEntity<>(ApiResponse.error(ex.getCode(), ex.getMessage()), status);
     }
 
@@ -44,12 +52,18 @@ public class GlobalExceptionHandler
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseBody
-    public ResponseEntity<ApiResponse<Object>> handleValidationException(MethodArgumentNotValidException ex)
+    public ResponseEntity<ApiResponse<Object>> handleValidationException(
+        MethodArgumentNotValidException ex, HttpServletRequest request)
     {
         String message = ex.getBindingResult().getFieldErrors().stream()
             .map(FieldError::getDefaultMessage)
             .collect(Collectors.joining("; "));
-        log.debug("Validation failed: {}", message);
+        String fields = ex.getBindingResult().getFieldErrors().stream()
+            .map(FieldError::getField)
+            .distinct()
+            .collect(Collectors.joining(","));
+        log.debug("Validation failed: method={} uri={} fields=[{}]",
+            request.getMethod(), request.getRequestURI(), fields);
         return new ResponseEntity<>(ApiResponse.error(400, message), HttpStatus.BAD_REQUEST);
     }
 
@@ -58,9 +72,11 @@ public class GlobalExceptionHandler
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     @ResponseBody
-    public ResponseEntity<ApiResponse<Object>> handleUnreadableException(HttpMessageNotReadableException ex)
+    public ResponseEntity<ApiResponse<Object>> handleUnreadableException(
+        HttpMessageNotReadableException ex, HttpServletRequest request)
     {
-        log.debug("HTTP message not readable: {}", ex.getMessage());
+        log.debug("HTTP message not readable: method={} uri={} err={}",
+            request.getMethod(), request.getRequestURI(), ex.getMessage());
         return new ResponseEntity<>(ApiResponse.error(400, "请求体格式错误"), HttpStatus.BAD_REQUEST);
     }
 
@@ -81,9 +97,10 @@ public class GlobalExceptionHandler
      */
     @ExceptionHandler(Exception.class)
     @ResponseBody
-    public ResponseEntity<ApiResponse<Object>> handleOtherException(Exception ex)
+    public ResponseEntity<ApiResponse<Object>> handleOtherException(Exception ex, HttpServletRequest request)
     {
-        log.error("Unhandled exception: {}", ex.getMessage(), ex);
+        log.error("Unhandled exception: method={} uri={}",
+            request.getMethod(), request.getRequestURI(), ex);
         return new ResponseEntity<>(ApiResponse.error(500, "Internal server error"), HttpStatus.INTERNAL_SERVER_ERROR);
     }
 }

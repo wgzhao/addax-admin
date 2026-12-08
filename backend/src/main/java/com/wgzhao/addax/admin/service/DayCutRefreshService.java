@@ -51,30 +51,29 @@ public class DayCutRefreshService
      */
     public DayCutOutcome runDayCutRefresh()
     {
-        // 在切日时间，开始重置所有采集任务的 flag 字段设置为 'N'，以便重新采集
-        log.info("开始执行每日参数更新和任务重置...");
-
         LocalDate bizDate = LocalDate.now();
         Instant startedAt = Instant.now();
         int timeout = configService.getSchemaRefreshTimeoutSeconds();
+        log.info("Starting day-cut refresh: bizDate={}, timeout={}s, instanceId={}",
+            bizDate, timeout, electionService.getInstanceId());
 
         // Schema refresh mutates shared state (flags, queue truncation). It may be triggered from
         // several places (master cron, manual endpoint), so gate on the master role first and then
-        // take a real cluster-wide Redis lock — the previous "已获取 schema refresh 锁" comment
-        // described a lock that was never written anywhere.
+        // take a real cluster-wide Redis lock.
         if (!electionService.isMaster()) {
-            log.warn("updateParams 仅允许 master 节点执行，本节点非 master，忽略本次触发");
-            return DayCutOutcome.skipped(bizDate, startedAt, timeout, "本节点不是 master");
+            log.warn("Day-cut refresh ignored: node is not master (instanceId={})", electionService.getInstanceId());
+            return DayCutOutcome.skipped(bizDate, startedAt, timeout, DayCutOutcome.SKIP_NOT_MASTER);
         }
         String lockToken = redisLockService.tryLock(Constants.SCHEMA_REFRESH_LOCK_KEY, Duration.ofSeconds(timeout + 60L));
         if (lockToken == null) {
-            log.warn("schema refresh 锁被占用（{}），说明已有刷新在进行中，跳过本次刷新", Constants.SCHEMA_REFRESH_LOCK_KEY);
-            return DayCutOutcome.skipped(bizDate, startedAt, timeout, "已有刷新在进行中");
+            log.warn("Day-cut refresh skipped: lock {} is already held", Constants.SCHEMA_REFRESH_LOCK_KEY);
+            return DayCutOutcome.skipped(bizDate, startedAt, timeout, DayCutOutcome.SKIP_IN_PROGRESS);
         }
         // Cutoff for queue cleanup below: rows created after this instant (including enqueues made
         // by other nodes while this refresh runs) must survive the truncation.
         Instant refreshStartedAt = Instant.now();
-        log.info("已获取 schema refresh 锁：正在更新参数与刷新表结构，期间新任务将被延迟入队。已经在执行的任务不受影响。");
+        log.info("Acquired schema refresh lock {}; pausing new dispatches while refreshing schema (bizDate={})",
+            Constants.SCHEMA_REFRESH_LOCK_KEY, bizDate);
 
         AtomicReference<DayCutOutcome.Stage> stage = new AtomicReference<>(DayCutOutcome.Stage.RESET_FLAGS);
         AtomicInteger resetTables = new AtomicInteger();
@@ -123,30 +122,33 @@ public class DayCutRefreshService
 
             try {
                 stats = future.get(timeout, TimeUnit.SECONDS);
-                log.info("参数更新与表结构刷新完成");
+                long elapsedMs = System.currentTimeMillis() - startedAt.toEpochMilli();
+                log.info("Day-cut refresh completed: bizDate={}, resetTables={}, elapsedMs={}",
+                    bizDate, resetTables.get(), elapsedMs);
                 markerWritten = markSchemaRefreshDone();
             }
             catch (TimeoutException te) {
                 timedOut = true;
                 error = "刷新超过 " + timeout + " 秒仍未完成，已中止";
-                log.error("参数更新/表结构刷新超时（>{}s），将中止刷新并释放锁", timeout);
+                log.error("Day-cut refresh timed out after {}s at stage {} (bizDate={}); cancelling and releasing lock",
+                    timeout, stage.get(), bizDate);
                 // try to cancel the running task
                 future.cancel(true);
             }
             catch (ExecutionException ee) {
                 Throwable cause = ee.getCause() == null ? ee : ee.getCause();
                 error = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-                log.error("参数更新/表结构刷新发生异常", cause);
+                log.error("Day-cut refresh failed at stage {} (bizDate={})", stage.get(), bizDate, cause);
             }
             catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 error = "刷新被中断";
-                log.warn("updateParams 被中断");
+                log.warn("Day-cut refresh interrupted at stage {} (bizDate={})", stage.get(), bizDate);
             }
         }
         catch (Exception e) {
             error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            log.error("更新参数或刷新表结构过程中发生错误", e);
+            log.error("Unexpected error during day-cut refresh at stage {} (bizDate={})", stage.get(), bizDate, e);
         }
         finally {
             // Always restart the queue monitor and release the lock if we acquired it
@@ -155,11 +157,12 @@ public class DayCutRefreshService
                 queueMonitorRestarted = true;
             }
             catch (Exception e) {
-                log.warn("重启队列监控器时发生错误", e);
+                log.warn("Failed to restart queue monitor after day-cut refresh", e);
             }
 
             redisLockService.release(Constants.SCHEMA_REFRESH_LOCK_KEY, lockToken);
-            log.info("已释放 schema refresh 锁，队列监控器已重启，采集任务恢复正常");
+            log.info("Released schema refresh lock {}; queueMonitorRestarted={}",
+                Constants.SCHEMA_REFRESH_LOCK_KEY, queueMonitorRestarted);
 
             if (future != null && !future.isDone()) {
                 try {

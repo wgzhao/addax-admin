@@ -312,7 +312,7 @@ public class MongoSourceAdapter implements SourceAdapter
         }
         if (!customConfig.isObject())
         {
-            log.warn("MongoDB reader 插件配置必须是 JSON 对象，tid={}", table.getId());
+            log.warn("Invalid MongoDB reader plugin config: expected JSON object, tid={}", table.getId());
             return;
         }
         customConfig.properties().forEach(entry -> {
@@ -331,7 +331,8 @@ public class MongoSourceAdapter implements SourceAdapter
             {
                 if ("column".equals(key))
                 {
-                    log.warn("reader_plugin_config 覆盖 column 会破坏 MongoDB 位置映射，tid={}", table.getId());
+                    log.warn("Overriding column in reader_plugin_config breaks MongoDB positional mapping, tid={}",
+                        table.getId());
                 }
                 readerParameter.set(key, value);
             }

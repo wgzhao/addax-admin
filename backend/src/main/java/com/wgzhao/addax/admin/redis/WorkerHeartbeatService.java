@@ -86,7 +86,7 @@ public class WorkerHeartbeatService
                 electionService.getInstanceId(), info.availableSlots(), info.running());
         }
         catch (Exception e) {
-            log.warn("Failed to publish worker heartbeat", e);
+            log.warn("Failed to publish worker heartbeat (instanceId={})", electionService.getInstanceId(), e);
         }
     }
 
@@ -102,7 +102,7 @@ public class WorkerHeartbeatService
             log.debug("Redis connection factory stopped during shutdown, skipping heartbeat removal", e);
         }
         catch (Exception e) {
-            log.warn("Failed to remove own heartbeat key", e);
+            log.warn("Failed to remove own heartbeat key (instanceId={})", electionService.getInstanceId(), e);
         }
     }
 
@@ -128,7 +128,7 @@ public class WorkerHeartbeatService
                     }
                 }
                 catch (Exception e) {
-                    log.debug("Failed to parse worker heartbeat for key={}", key);
+                    log.debug("Failed to parse worker heartbeat for key={}: {}", key, e.getMessage());
                 }
             }
         }

@@ -39,7 +39,7 @@ public class DayCutAlerter
     public void report(DayCutOutcome outcome)
     {
         if (outcome.skipped()) {
-            log.info("Day-cut run on {} skipped: {}", outcome.bizDate(), outcome.skipReason());
+            log.info("Day-cut run on {} skipped: {}", outcome.bizDate(), outcome.logSkipReason());
             return;
         }
         String date = outcome.bizDate().toString();

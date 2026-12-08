@@ -270,19 +270,19 @@ public class JwtService
             return parseTokenClaims(jwtToken);
         }
         catch (ExpiredJwtException ex) {
-            log.error("Expired JWT token");
+            log.debug("Expired JWT token: {}", ex.getMessage());
         }
         catch (UnsupportedJwtException ex) {
-            log.error("Unsupported JWT token");
+            log.warn("Unsupported JWT token: {}", ex.getMessage());
         }
         catch (MalformedJwtException ex) {
-            log.error("Invalid JWT token");
+            log.warn("Malformed JWT token: {}", ex.getMessage());
         }
         catch (SignatureException ex) {
-            log.error("JWT signature does not match locally computed signature");
+            log.warn("JWT signature verification failed: {}", ex.getMessage());
         }
         catch (IllegalArgumentException ex) {
-            log.error("JWT claims string is empty");
+            log.debug("Empty JWT claims string: {}", ex.getMessage());
         }
         return null;
     }

@@ -131,12 +131,13 @@ public class TableService
 
         String sourceTable = vwTable.getSourceTable();
         if (sourceTable.contains("${")) {
-            // 动态表名，进行替换
-            log.info("Source table name {} contains dynamic variable, replace placeholder", sourceTable);
+            String rawSourceTable = sourceTable;
             StringSubstitutor substitutor = new StringSubstitutor(
                 configService.getDateValues(context, clock));
             sourceTable = substitutor.replace(sourceTable);
             vwTable.setSourceTable(sourceTable);
+            log.info("Resolved dynamic source table for tid={}: {} -> {}",
+                table.getId(), rawSourceTable, sourceTable);
         }
 
         // 1. 更新列信息
@@ -159,7 +160,8 @@ public class TableService
 
         if (retCode == ColumnService.UPDATE_FAILED) {
             setFailed(table.getId(), durationOf(table));
-            log.warn("Failed to update columns for table id {}", table.getId());
+            log.warn("Failed to update columns for tid={} ({}.{})",
+                table.getId(), vwTable.getSourceDb(), vwTable.getSourceTable());
             return fail(TableRefreshOutcome.FailureKind.COLUMNS_FAILED,
                 "Failed to update columns for table id " + table.getId());
         }
@@ -197,7 +199,8 @@ public class TableService
                 }
                 if (!targetAdapterRegistry.resolve(vwTable).createOrUpdateTable(vwTable)) {
                     setUpdateSchema(table.getId());
-                    log.warn("Failed to create or update target table for tid {}", table.getId());
+                    log.warn("Failed to create or update target table for tid={} ({}.{})",
+                        table.getId(), vwTable.getTargetDb(), vwTable.getTargetTable());
                     return fail(TableRefreshOutcome.FailureKind.TARGET_DDL_FAILED,
                         "Failed to create or update target table for tid " + table.getId());
                 }
@@ -240,7 +243,8 @@ public class TableService
         }
         else {
             setFailed(table.getId(), durationOf(table));
-            log.warn("Failed to update job content for tid {}", table.getId());
+            log.warn("Failed to update job content for tid={} ({}.{})",
+                table.getId(), vwTable.getTargetDb(), vwTable.getTargetTable());
             return fail(TableRefreshOutcome.FailureKind.JOB_CONTENT_FAILED,
                 "Failed to update job content for tid " + table.getId());
         }
@@ -727,8 +731,8 @@ public class TableService
             setNotCollect(task);
         }
         else {
-            log.debug("日历 {} 中 {} 不是业务日，刷新后保持表 {} 的原状态", task.getSourceCalendar(), periodDate,
-                task.getId());
+            log.debug("Keeping existing table status after refresh: tid={}, calendar={}, date={} (not a business day)",
+                task.getId(), task.getSourceCalendar(), periodDate);
         }
     }
 
@@ -814,11 +818,11 @@ public class TableService
                 dueCalendars.add(calendar);
             }
             else {
-                log.info("日历 {} 中 {} 不是业务日，跳过重置其表的采集状态", calendar, today);
+                log.info("Skipping table flag reset for calendar={}: {} is not a business day", calendar, today);
             }
         }
         if (dueCalendars.isEmpty()) {
-            log.info("今天不是任何日历的业务日，不重置任何表的采集状态");
+            log.info("Skipping table flag reset: {} is not a business day for any active calendar", today);
             return 0;
         }
         return etlTableRepo.resetEtlFlagsForCalendars(dueCalendars);

@@ -120,7 +120,7 @@ public class TaskQueueManagerV2Impl
             // A node that never registers its listener still heartbeats normally and would keep
             // receiving DB claims it never executes (see 0-receiver check in MasterJobDispatcher),
             // stranding jobs for the whole provisional lease — retry until the listener is added.
-            log.error("Failed to subscribe to task assignment channel, retrying every 30s");
+            log.error("Failed to subscribe to task assignment channel (instanceId={}), retrying every 30s", instanceId);
             subscriptionRetryFuture = maintenanceScheduler.scheduleWithFixedDelay(() -> {
                 if (!running) {
                     return;
@@ -153,14 +153,14 @@ public class TaskQueueManagerV2Impl
 
     private boolean subscribeToAssignmentChannel()
     {
+        String channel = MasterJobDispatcher.TASK_ASSIGN_CHANNEL_PREFIX + instanceId;
         try {
-            String channel = MasterJobDispatcher.TASK_ASSIGN_CHANNEL_PREFIX + instanceId;
             listenerContainer.addMessageListener(this, new ChannelTopic(channel));
             log.info("Subscribed to task assignment channel: {}", channel);
             return true;
         }
         catch (Exception e) {
-            log.warn("Failed to subscribe to task assignment channel", e);
+            log.warn("Failed to subscribe to task assignment channel {}", channel, e);
             return false;
         }
     }
@@ -194,7 +194,7 @@ public class TaskQueueManagerV2Impl
 
     private void onBecameMaster()
     {
-        log.info("Became master — starting dispatch loop");
+        log.info("Became master (instanceId={}) - starting dispatch loop", instanceId);
         // No orphan sweep here. A row is released only when its lease expires (see recoverLeases):
         // heartbeat/startup based release cannot distinguish a dead worker from a partitioned one,
         // and releasing a live claim is exactly how the same table used to run twice.
@@ -203,7 +203,7 @@ public class TaskQueueManagerV2Impl
 
     private void onLostMaster()
     {
-        log.info("Lost master role — pausing dispatch (workers continue executing current tasks)");
+        log.info("Lost master role (instanceId={}) - pausing dispatch (workers continue executing current tasks)", instanceId);
         masterJobDispatcher.resetState();
     }
 
@@ -212,14 +212,15 @@ public class TaskQueueManagerV2Impl
     @Override
     public void onMessage(@NonNull Message message, byte[] pattern)
     {
+        String body = null;
         try {
-            String body = new String(message.getBody());
+            body = new String(message.getBody());
             EtlJobQueue job = objectMapper.readValue(body, EtlJobQueue.class);
             log.info("Received task assignment: jobId={} tid={}", job.getId(), job.getTid());
             workerJobRunner.submit(job, this::triggerDispatchAsync);
         }
         catch (Exception e) {
-            log.error("Failed to handle task assignment message", e);
+            log.error("Failed to handle task assignment message, payload={}", body, e);
         }
     }
 
@@ -292,7 +293,7 @@ public class TaskQueueManagerV2Impl
         scheduler.shutdownNow();
         maintenanceScheduler.shutdownNow();
         workerJobRunner.shutdown();
-        log.info("Task queue manager stopped");
+        log.info("Task queue manager stopped (instanceId={})", instanceId);
     }
 
     // ---- TaskQueueManager interface ----

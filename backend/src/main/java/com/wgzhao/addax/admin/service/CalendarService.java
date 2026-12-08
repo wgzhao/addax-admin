@@ -199,7 +199,7 @@ public class CalendarService
         // for data that is about to be written, and the natural previous day keeps the pipeline moving
         // while the refusal alert (raised by evaluate) tells the maintainer to refill the calendar.
         return lastDateOnOrBefore(type, date.minusDays(1)).orElseGet(() -> {
-            log.warn("日历 {} 在 {} 之前没有任何日期，业务日期退化为自然日", type, date);
+            log.warn("No calendar dates found before {} for calendar={}, falling back to natural day", date, type);
             return date.minusDays(1);
         });
     }
@@ -246,11 +246,11 @@ public class CalendarService
     {
         switch (verdict.reason()) {
             case CALENDAR_EXPIRED -> {
-                log.warn("拒绝采集：日历 {} 已耗尽覆盖范围，{}", calendar, context);
+                log.warn("Collection refused: calendar={} coverage exhausted ({})", calendar, context);
                 alertExpiredOnce(calendar);
             }
-            case NOT_BUSINESS_DAY -> log.info("日历 {} 中 {} 不是业务日，跳过采集：{}",
-                calendar, LocalDate.now(), context);
+            case NOT_BUSINESS_DAY -> log.info("Skipping collection: {} is not a business day in calendar={} ({})",
+                LocalDate.now(), calendar, context);
             default -> {
             }
         }
@@ -290,7 +290,7 @@ public class CalendarService
             value = parseDate(sysItemRepo.findMaxCalendarDate(type.getDictCode()));
         }
         catch (Exception e) {
-            log.error("读取日历 {} 覆盖范围失败", type, e);
+            log.error("Failed to read max coverage date for calendar={}", type, e);
             return Optional.empty();
         }
         maxDateCache.put(type.getDictCode(), CachedDate.now(value));
@@ -316,7 +316,7 @@ public class CalendarService
                 type.getDictCode(), date.plusDays(1).format(DATE_FMT)));
         }
         catch (Exception e) {
-            log.error("读取日历 {} 的最近业务日失败", type, e);
+            log.error("Failed to read latest business day for calendar={} on/before {}", type, date, e);
             return Optional.empty();
         }
         if (lastDateCache.size() > CACHE_PRUNE_THRESHOLD) {
@@ -336,7 +336,8 @@ public class CalendarService
             }
         }
         catch (Exception e) {
-            log.warn("写入日历过期告警标记失败，本次仍发送告警", e);
+            log.warn("Failed to write calendar-expired alert marker key={} for calendar={}, sending alert anyway",
+                key, calendar, e);
         }
         alertService.sendToWeComRobot(String.format(
             "采集日历 %s 已经耗尽覆盖范围（最后日期 %s），所有使用该日历的源已停止采集，请导入后续日期。",
@@ -346,7 +347,7 @@ public class CalendarService
     private CalendarType resolve(String calendar)
     {
         return CalendarType.parse(calendar).orElseGet(() -> {
-            log.warn("未知的采集日历配置 '{}'，按自然日处理", calendar);
+            log.warn("Unknown collection calendar '{}', falling back to NATURAL_DAY", calendar);
             return CalendarType.NATURAL_DAY;
         });
     }
@@ -360,7 +361,7 @@ public class CalendarService
             return LocalDate.parse(raw.trim(), DATE_FMT);
         }
         catch (Exception e) {
-            log.warn("日历日期格式非法，已忽略：{}", raw);
+            log.warn("Ignoring invalid calendar date format: '{}'", raw);
             return null;
         }
     }

@@ -201,7 +201,8 @@ public class EtlExecutionPipeline
                 tempFile = writeTempJobFile(task, bizDateStr, job);
             }
             catch (IOException e) {
-                log.error("Failed to write temp job file", e);
+                log.error("Failed to write temp job file for tid={} ({}.{})",
+                    taskId, task.getTargetDb(), task.getTargetTable(), e);
                 String msg = "Failed to write temp job file: " + e.getMessage();
                 executionService.finish(execution, false, msg);
                 failureRecorder.record(taskId, msg,

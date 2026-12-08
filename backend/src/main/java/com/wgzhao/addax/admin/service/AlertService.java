@@ -34,7 +34,8 @@ public class AlertService
         int attempt, int maxAttempts, boolean finalAttempt)
     {
         if (!finalAttempt) {
-            log.debug("采集任务 {} 第 {}/{} 次尝试失败,非最终失败,暂不告警: {}", tid, attempt, maxAttempts, error);
+            log.debug("Collection task tid={} attempt {}/{} failed (non-final), skipping alert: {}",
+                tid, attempt, maxAttempts, error);
             return;
         }
         try {
@@ -42,7 +43,7 @@ public class AlertService
         }
         catch (Exception ex) {
             // Alerting must never turn a collection failure into a scheduler failure.
-            log.error("发布采集失败告警事件失败 tid={}", tid, ex);
+            log.error("Failed to publish collection failure alert event, tid={}", tid, ex);
         }
     }
 
@@ -56,7 +57,7 @@ public class AlertService
             alertDispatcher.publishCollectionRecovery(tid, sourceDb, sourceTable);
         }
         catch (Exception ex) {
-            log.error("发布采集恢复告警事件失败 tid={}", tid, ex);
+            log.error("Failed to publish collection recovery alert event, tid={}", tid, ex);
         }
     }
 
@@ -70,7 +71,7 @@ public class AlertService
             alertDispatcher.publishSystem(message);
         }
         catch (Exception ex) {
-            log.error("发布系统告警事件失败", ex);
+            log.error("Failed to publish system alert event", ex);
         }
     }
 
@@ -80,7 +81,7 @@ public class AlertService
             alertDispatcher.publishSecurity(message);
         }
         catch (Exception ex) {
-            log.error("发布安全告警事件失败", ex);
+            log.error("Failed to publish security alert event", ex);
         }
     }
 
@@ -96,7 +97,7 @@ public class AlertService
             alertDispatcher.publishSchedule(keySuffix, title, message, severity, data);
         }
         catch (Exception ex) {
-            log.error("发布调度告警事件失败 key={}", keySuffix, ex);
+            log.error("Failed to publish schedule alert event, key={}", keySuffix, ex);
         }
     }
 
@@ -110,7 +111,7 @@ public class AlertService
             alertDispatcher.publishDaily(keySuffix, title, message, data);
         }
         catch (Exception ex) {
-            log.error("发布每日汇总事件失败 key={}", keySuffix, ex);
+            log.error("Failed to publish daily summary event, key={}", keySuffix, ex);
         }
     }
 
@@ -121,7 +122,7 @@ public class AlertService
             return alertDispatcher.resolveOpenScheduleEvents(prefix, keepKeys);
         }
         catch (Exception ex) {
-            log.error("事件恢复失败 prefix={}", prefix, ex);
+            log.error("Failed to resolve schedule alert events, prefix={}", prefix, ex);
             return List.of();
         }
     }
@@ -138,7 +139,7 @@ public class AlertService
             alertDispatcher.publishScheduleRecovery(keySuffix, title, message, data, resolvedEvents);
         }
         catch (Exception ex) {
-            log.error("发布调度恢复事件失败 key={}", keySuffix, ex);
+            log.error("Failed to publish schedule recovery event, key={}", keySuffix, ex);
         }
     }
 }
