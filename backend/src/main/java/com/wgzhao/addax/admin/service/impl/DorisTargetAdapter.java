@@ -179,7 +179,8 @@ public class DorisTargetAdapter
         if (etlTable.getTargetDb() == null || etlTable.getTargetDb().isBlank()
             || etlTable.getTargetTable() == null || etlTable.getTargetTable().isBlank())
         {
-            return failPlanning(etlTable, "Doris 目标端必须指定目标库和目标表");
+            return failPlanning(etlTable, "Doris 目标端必须指定目标库和目标表",
+                "target database and table are required");
         }
         ConnectInfo conn = metadataConnection(etlTable);
         if (conn == null)
@@ -200,15 +201,20 @@ public class DorisTargetAdapter
         }
         catch (DorisDdlException e)
         {
-            return failPlanning(etlTable, e.getMessage());
+            String logReason = e.column() == null
+                ? "DDL planning failed (see etl_jour for details)"
+                : "DDL planning failed for column '" + e.column() + "' (see etl_jour for details)";
+            return failPlanning(etlTable, e.getMessage(), logReason);
         }
         catch (ApiException e)
         {
-            return failPlanning(etlTable, e.getMessage());
+            return failPlanning(etlTable, e.getMessage(),
+                "invalid target configuration (code=" + e.getCode() + ", see etl_jour for details)");
         }
-        for (String warning : plan.warnings())
+        if (!plan.warnings().isEmpty())
         {
-            warnTarget(etlTable, warning);
+            warnTarget(etlTable, "DDL plan produced " + plan.warnings().size()
+                + " warning(s) (keyModel=" + plan.keyModel() + ", keys=" + plan.keyColumns() + ")");
         }
 
         String tableRef = DorisDdlUtil.tableRef(etlTable.getTargetDb(), etlTable.getTargetTable());
@@ -233,7 +239,7 @@ public class DorisTargetAdapter
             try (Statement stmt = c.createStatement())
             {
                 stmt.execute("CREATE DATABASE IF NOT EXISTS " + DorisDdlUtil.quote(etlTable.getTargetDb()));
-                log.info("create doris target table: {}", plan.ddl());
+                log.info("Creating Doris target table for tid={}: {}", etlTable.getId(), plan.ddl());
                 stmt.execute(plan.ddl());
                 jourService.successJour(createJour);
             }
@@ -250,8 +256,8 @@ public class DorisTargetAdapter
         catch (SQLException e)
         {
             jdbcConnectionManager.invalidate(conn.url(), conn.username());
-            log.warn("Failed to create or update Doris table ({}.{})", etlTable.getTargetDb(),
-                etlTable.getTargetTable(), e);
+            log.warn("Failed to create or update Doris table tid={} ({}.{})", etlTable.getId(),
+                etlTable.getTargetDb(), etlTable.getTargetTable(), e);
             jourService.failJour(createJour, e.getMessage());
             return false;
         }
@@ -344,7 +350,7 @@ public class DorisTargetAdapter
         }
         catch (SQLException e)
         {
-            warnTarget(etlTable, "无法读取目标表元数据（" + e.getMessage() + "），跳过目标表结构比对");
+            warnTarget(etlTable, "failed to read target metadata (" + e.getMessage() + "), skipping schema diff");
             return true;
         }
         Set<String> keys = new LinkedHashSet<>();
@@ -354,7 +360,8 @@ public class DorisTargetAdapter
             if (!current.containsKey(key.toLowerCase(Locale.ROOT)))
             {
                 return failPlanning(etlTable, "目标表缺少键列 " + key
-                    + "；Doris 不支持事后把列加入键列，请人工重建目标表或改用外部表模式");
+                    + "；Doris 不支持事后把列加入键列，请人工重建目标表或改用外部表模式",
+                    "missing key column '" + key + "' (Doris cannot add key columns via ALTER)");
             }
         }
         for (PlannedColumn column : plan.orderedColumns())
@@ -374,8 +381,8 @@ public class DorisTargetAdapter
             {
                 if (!sameType)
                 {
-                    warnTarget(etlTable, "键列 " + name + " 的目标类型为 " + cur.typeName()
-                        + "，计划类型为 " + column.type() + "；Doris 不允许修改键列，请人工处理");
+                    warnTarget(etlTable, "key column '" + name + "' type mismatch (current=" + cur.typeName()
+                        + ", planned=" + column.type() + "); Doris forbids altering key columns");
                 }
                 continue;
             }
@@ -393,8 +400,8 @@ public class DorisTargetAdapter
             }
             if (familyChanged || !widening)
             {
-                warnTarget(etlTable, "目标列 " + name + " 当前类型 " + cur.typeName() + "，计划类型 "
-                    + column.type() + "；Doris 不支持该自动变更，请人工处理");
+                warnTarget(etlTable, "column '" + name + "' type change unsupported by auto-alter (current="
+                    + cur.typeName() + ", planned=" + column.type() + ")");
                 continue;
             }
             executeAlterDdl(c, etlTable, DorisDdlUtil.modifyColumn(tableRef, name, column.type()));
@@ -417,8 +424,8 @@ public class DorisTargetAdapter
                 if (!planned.contains(meta.name().toLowerCase(Locale.ROOT)) && !meta.nullable()
                     && !RdbmsDdlUtil.hasDefault(meta.defaultValue()))
                 {
-                    warnTarget(etlTable, "目标表存在未映射且非空的列 " + meta.name()
-                        + "，Stream Load 无法填充该列，导入会失败；请在目标表设置默认值或人工处理");
+                    warnTarget(etlTable, "unmapped NOT NULL column '" + meta.name()
+                        + "' without default; Stream Load will fail unless a default is set");
                 }
             }
         }
@@ -429,11 +436,12 @@ public class DorisTargetAdapter
         }
     }
 
-    private boolean failPlanning(VwEtlTableWithSource etlTable, String reason)
+    private boolean failPlanning(VwEtlTableWithSource etlTable, String userReason, String logReason)
     {
-        EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, "-- " + reason);
-        jourService.failJour(jour, reason);
-        log.warn("Doris target table {}: {}", etlTable.getId(), reason);
+        EtlJour jour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, "-- " + userReason);
+        jourService.failJour(jour, userReason);
+        log.warn("Doris target planning failed for tid={} ({}.{}): {}",
+            etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), logReason);
         return false;
     }
 

@@ -116,7 +116,8 @@ public class TradeCalendarService
             warning = "无法获取 " + year + " 年交易日历（" + reasonOf(e) + "），已按默认规则补全："
                 + "不含周六日，并扣除元旦 1 月 1-3 日、国庆 10 月 1-7 日。"
                 + "该规则不含春节等其它节假日，请人工核对后维护。";
-            log.warn("{}", warning, e);
+            log.warn("Failed to fetch {} trading calendar from {}, falling back to fixed holiday rule",
+                year, sourceUrl, e);
             trading = fallbackTradingDays(year);
         }
 
@@ -154,8 +155,8 @@ public class TradeCalendarService
             added++;
         }
         removed.sort(String::compareTo);
-        log.info("交易日历 {} 年补全完成：来源={} 交易日={} 新增={} 移除={}（该年原有 {} 条）", year, source,
-            trading.size(), added, removed.size(), existing.size());
+        log.info("Trading calendar refresh finished: year={}, source={}, tradingDays={}, added={}, removed={}, existing={}",
+            year, source, trading.size(), added, removed.size(), existing.size());
         return new RefreshResult(year, source, trading.size(), added, removed.size(), removed, warning);
     }
 
@@ -195,7 +196,7 @@ public class TradeCalendarService
     private Set<LocalDate> remoteTradingDays(int year) throws Exception
     {
         URI uri = URI.create(sourceUrl);
-        log.info("获取 {} 年交易日历：{}", year, uri);
+        log.info("Fetching {} trading calendar from {}", year, uri);
         String origin = uri.getScheme() + "://" + uri.getHost();
         HttpRequest request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofMillis(timeoutMs))
@@ -281,7 +282,7 @@ public class TradeCalendarService
         }
         else
         {
-            log.warn("找不到 JDK 的 cacerts（{}），仅使用随包的中间证书", cacerts);
+            log.warn("JDK cacerts not readable at {}; using bundled intermediate certificate only", cacerts);
         }
         try (InputStream in = TradeCalendarService.class.getResourceAsStream(BUNDLED_CA))
         {

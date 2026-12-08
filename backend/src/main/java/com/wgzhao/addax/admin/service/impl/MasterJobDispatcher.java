@@ -199,7 +199,8 @@ public class MasterJobDispatcher
                     // No subscriber heard us: the worker heartbeats but is not listening (boot-time
                     // subscription failure or reconnect gap). Its claim is released and the short
                     // provisional lease lets the lease sweep recover it even if this release races.
-                    log.error("No listener on channel {} for job {} (worker deaf) — releasing claim", channel, job.getId());
+                    log.error("No listener on channel {} for job {} (tid={}, worker deaf) - releasing claim",
+                        channel, job.getId(), job.getTid());
                     jobQueueService.releaseClaim(job.getId(), 2, selected.instanceId(),
                         JobRunLease.RELEASE_GUARD_SECONDS);
                     rollbackSelection(selection);

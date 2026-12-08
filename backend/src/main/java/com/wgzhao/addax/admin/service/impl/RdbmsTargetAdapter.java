@@ -223,15 +223,14 @@ public class RdbmsTargetAdapter
         DbType dialect = getDbType(conn.url());
         if (!rdbmsWriterPlugins.isSupported(dialect))
         {
-            log.warn("RDBMS target dialect {} is not supported for table {} ({}.{}), skip create/update",
-                dialect, etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable());
-            warnTarget(etlTable, "不支持的目标方言 " + dialect + "，Phase 1 仅支持 "
-                + rdbmsWriterPlugins.supportedDialectsText() + "，已跳过目标表结构同步");
+            log.warn("Unsupported RDBMS target dialect {} for tid={} ({}.{}), supported=[{}], skipping schema sync",
+                dialect, etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(),
+                rdbmsWriterPlugins.supportedDialectsText());
             return false;
         }
         if (requiresExplicitDatabase(dialect) && (etlTable.getTargetDb() == null || etlTable.getTargetDb().isBlank()))
         {
-            warnTarget(etlTable, "目标方言 " + dialect + " 需要明确的目标库/模式名，当前为空，已跳过目标表结构同步");
+            warnTarget(etlTable, "dialect " + dialect + " requires an explicit target database/schema, skipping schema sync");
             return false;
         }
         String tableRef = RdbmsDdlUtil.tableRef(dialect, etlTable.getTargetDb(), etlTable.getTargetTable());
@@ -270,8 +269,8 @@ public class RdbmsTargetAdapter
         {
             // The physical column exists but the source only has a deleted placeholder for it, so the
             // snapshot date cannot be fed without colliding on the column name.
-            warnTarget(etlTable, "目标表已存在同名的日期列 " + bizDateColumn
-                + "，但源端该列已被标记删除，快照业务日期无法自动写入，请人工处理");
+            warnTarget(etlTable, "target already has business date column '" + bizDateColumn
+                + "' marked deleted on source; snapshot date cannot be populated automatically");
         }
         List<String> primaryKeys = createPrimaryKey
             ? mapPrimaryKeys(sourceMeta.primaryKeys(), mappings)
@@ -284,7 +283,7 @@ public class RdbmsTargetAdapter
         {
             if (c == null)
             {
-                failJour(etlJour, etlTable, "无法连接目标数据库");
+                failJour(etlJour, etlTable, "无法连接目标数据库", "cannot connect to target database");
                 return false;
             }
             boolean metadataOk = true;
@@ -296,7 +295,7 @@ public class RdbmsTargetAdapter
             catch (SQLException e)
             {
                 metadataOk = false;
-                warnTarget(etlTable, "无法读取目标表元数据（" + e.getMessage() + "），跳过目标表结构比对");
+                warnTarget(etlTable, "failed to read target metadata (" + e.getMessage() + "), skipping schema diff");
             }
             try (Statement stmt = c.createStatement())
             {
@@ -305,10 +304,10 @@ public class RdbmsTargetAdapter
                 if (dialect == DbType.MYSQL && etlTable.getTargetDb() != null && !etlTable.getTargetDb().isBlank())
                 {
                     String createDb = RdbmsDdlUtil.createDatabaseIfNotExists(dialect, etlTable.getTargetDb());
-                    log.info("create rdbms target database: {}", createDb);
+                    log.info("Creating RDBMS target database for tid={}: {}", etlTable.getId(), createDb);
                     stmt.execute(createDb);
                 }
-                log.info("create rdbms target table: {}", createSql);
+                log.info("Creating RDBMS target table for tid={}: {}", etlTable.getId(), createSql);
                 stmt.execute(createSql);
                 jourService.successJour(etlJour);
             }
@@ -328,8 +327,8 @@ public class RdbmsTargetAdapter
                     {
                         // The column can be added but not folded into an existing primary key, so a
                         // same-day re-run may duplicate rows until a human widens the key.
-                        warnTarget(etlTable, "目标表已存在，快照业务日期列 " + bizDateColumn
-                            + " 已补加但不会加入已有主键；同一天重复执行可能产生重复数据，请人工确认或改用 preSql 清理当日数据");
+                        warnTarget(etlTable, "added snapshot business date column '" + bizDateColumn
+                            + "' to existing table without updating primary key; same-day reruns may duplicate rows");
                     }
                 }
                 else
@@ -344,15 +343,16 @@ public class RdbmsTargetAdapter
             catch (SQLException e)
             {
                 // A metadata/DDL failure must not fail the whole refresh, but it must be visible.
-                warnTarget(etlTable, "目标表结构比对失败（" + e.getMessage() + "），跳过本次比对");
+                warnTarget(etlTable, "schema diff failed (" + e.getMessage() + "), skipping diff");
             }
             return true;
         }
         catch (SQLException e)
         {
             jdbcConnectionManager.invalidate(conn.url(), conn.username());
-            log.warn("Failed to create or update RDBMS table ({}.{})", etlTable.getTargetDb(), etlTable.getTargetTable(), e);
-            failJour(etlJour, etlTable, e.getMessage());
+            log.warn("Failed to create or update RDBMS table tid={} ({}.{})", etlTable.getId(),
+                etlTable.getTargetDb(), etlTable.getTargetTable(), e);
+            jourService.failJour(etlJour, e.getMessage());
             return false;
         }
     }
@@ -535,7 +535,7 @@ public class RdbmsTargetAdapter
                 }
                 if (pk.contains(key))
                 {
-                    warnTarget(etlTable, "目标表主键列 " + name + " 需要变更类型，已跳过以避免破坏主键约束，请人工处理");
+                    warnTarget(etlTable, "skipping type change on primary key column '" + name + "' to preserve PK constraint");
                     continue;
                 }
                 // Restate the old DEFAULT only when the type family is unchanged: a default that was
@@ -543,7 +543,7 @@ public class RdbmsTargetAdapter
                 String defaultValue = cur.defaultValue();
                 if (familyChanged && RdbmsDdlUtil.hasDefault(defaultValue))
                 {
-                    warnTarget(etlTable, "列 " + name + " 类型变更，原默认值已不再重述，请人工确认是否需要重新设置");
+                    warnTarget(etlTable, "dropping default on column '" + name + "' after type family change");
                     defaultValue = null;
                 }
                 else if (dialect == DbType.MYSQL && RdbmsDdlUtil.hasDefault(defaultValue)
@@ -551,8 +551,8 @@ public class RdbmsTargetAdapter
                 {
                     // MySQL MODIFY COLUMN restates the whole column; an expression we cannot quote back
                     // (e.g. DEFAULT (uuid())) is dropped, so make that visible instead of silent.
-                    warnTarget(etlTable, "列 " + name + " 改写类型时无法重述默认值 " + defaultValue
-                        + "，默认值已丢失，请人工确认是否需要重新设置");
+                    warnTarget(etlTable, "cannot restate default '" + defaultValue + "' on column '" + name
+                        + "' during MySQL MODIFY COLUMN; default will be dropped");
                 }
                 ddl = RdbmsDdlUtil.modifyColumn(dialect, tableRef, name, typeExpr, c.getColComment(),
                     !cur.nullable(), defaultValue, cur.autoIncrement());
@@ -616,8 +616,8 @@ public class RdbmsTargetAdapter
         Set<String> pk = targetPrimaryKeys(conn, dialect, etlTable.getTargetDb(), etlTable.getTargetTable());
         if (pk.isEmpty())
         {
-            warnTarget(etlTable, "目标表 " + etlTable.getTargetDb() + "." + etlTable.getTargetTable()
-                + " 未定义主键/唯一键，writeMode=" + mode + " 会退化为普通插入，重复执行可能产生重复数据");
+            warnTarget(etlTable, "no primary/unique key defined; writeMode=" + mode
+                + " degrades to plain insert and reruns may duplicate rows");
         }
     }
 
@@ -633,18 +633,16 @@ public class RdbmsTargetAdapter
         {
             return;
         }
-        String notAKeyColumn = "（该列是分区式属性，不参与主键）";
         if (createPrimaryKey && !primaryKeys.isEmpty())
         {
-            warnTarget(etlTable, "已配置业务日期列 " + bizDateColumn + notAKeyColumn
-                + "，目标主键只按源端主键（" + String.join(", ", primaryKeys) + "）生成；"
-                + "不同日期会因主键相同而互相覆盖，跨天采集请关闭主键创建或改用 preSql 清理当日数据");
+            warnTarget(etlTable, "business date column '" + bizDateColumn
+                + "' is excluded from primary key (" + String.join(", ", primaryKeys)
+                + "); cross-day runs will overwrite existing rows unless PK creation is disabled or preSql cleans the day");
         }
         else
         {
-            warnTarget(etlTable, "已配置业务日期列 " + bizDateColumn + notAKeyColumn
-                + "，目标表没有可用唯一键，请确认任务模板用 preSql 按日清理（或自行建唯一键），"
-                + "否则同一天的重复执行会追加重复数据");
+            warnTarget(etlTable, "business date column '" + bizDateColumn
+                + "' configured without unique key; ensure preSql cleans the day to avoid same-day duplicates");
         }
     }
 
@@ -784,8 +782,8 @@ public class RdbmsTargetAdapter
         }
         catch (SQLException e)
         {
-            log.warn("Failed to read source metadata for {}.{}: {}", etlTable.getSourceDb(),
-                etlTable.getSourceTable(), e.getMessage());
+            log.warn("Failed to read source metadata for tid={} ({}.{}): {}", etlTable.getId(),
+                etlTable.getSourceDb(), etlTable.getSourceTable(), e.getMessage());
             return SourceMeta.EMPTY;
         }
     }
@@ -814,13 +812,11 @@ public class RdbmsTargetAdapter
             jdbcTargetSupport.metadataSchema(conn, dialect), table);
     }
 
-    private void failJour(EtlJour jour, VwEtlTableWithSource etlTable, String reason)
+    private void failJour(EtlJour jour, VwEtlTableWithSource etlTable, String userReason, String logReason)
     {
-        // The failed journal row plus its failure fact is the durable record; the application log
-        // keeps the same message for operators reading logs directly.
-        jourService.failJour(jour, reason);
-        log.warn("Failed to create/update RDBMS target table {}.{}: {}",
-            etlTable.getTargetDb(), etlTable.getTargetTable(), reason);
+        jourService.failJour(jour, userReason);
+        log.warn("Failed to create/update RDBMS target table tid={} ({}.{}): {}",
+            etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), logReason);
     }
 
     /**
@@ -854,9 +850,8 @@ public class RdbmsTargetAdapter
                 {
                     return;
                 }
-                warnTarget(etlTable, "目标表字符集为 " + charset
-                    + "（继承自目标库/表设置），不是 Unicode；源数据含非 ASCII 字符时可能写入失败或乱码，"
-                    + "请在目标库设置 Unicode 默认字符集或为该表指定字符集");
+                warnTarget(etlTable, "non-Unicode table charset '" + charset
+                    + "'; non-ASCII source data may fail or corrupt on write");
             }
         }
         catch (SQLException e)

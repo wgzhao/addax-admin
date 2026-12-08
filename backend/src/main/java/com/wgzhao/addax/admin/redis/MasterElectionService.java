@@ -158,7 +158,7 @@ public class MasterElectionService
             }
         }
         catch (Exception e) {
-            log.error("Master election tick failed", e);
+            log.error("Master election tick failed (instanceId={})", instanceId, e);
             if (master) {
                 // Assume we lost master on Redis error to prevent split-brain
                 transitionToWorker();
@@ -185,12 +185,12 @@ public class MasterElectionService
                 String.valueOf(LOCK_TTL_SECONDS)
             );
             if (!"OK".equals(result)) {
-                log.warn("Master lock renewal failed (lock stolen or expired), stepping down");
+                log.warn("Master lock renewal failed (instanceId={}, lock stolen or expired), stepping down", instanceId);
                 transitionToWorker();
             }
         }
         catch (Exception e) {
-            log.error("Redis error during master renewal, stepping down", e);
+            log.error("Redis error during master renewal (instanceId={}), stepping down", instanceId, e);
             transitionToWorker();
         }
     }
@@ -206,7 +206,7 @@ public class MasterElectionService
             redisTemplate.execute(releaseScript, Collections.singletonList(MASTER_LOCK_KEY), instanceId);
         }
         catch (Exception e) {
-            log.warn("Failed to release master lock on shutdown", e);
+            log.warn("Failed to release master lock on shutdown (instanceId={})", instanceId, e);
         }
     }
 
@@ -219,7 +219,7 @@ public class MasterElectionService
                 cb.run();
             }
             catch (Exception e) {
-                log.error("onBecameMaster callback failed", e);
+                log.error("onBecameMaster callback failed (instanceId={})", instanceId, e);
             }
         }
     }
@@ -233,7 +233,7 @@ public class MasterElectionService
                 cb.run();
             }
             catch (Exception e) {
-                log.error("onLostMaster callback failed", e);
+                log.error("onLostMaster callback failed (instanceId={})", instanceId, e);
             }
         }
     }

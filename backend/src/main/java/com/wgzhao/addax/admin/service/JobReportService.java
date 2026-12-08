@@ -42,7 +42,7 @@ public class JobReportService
         ReportJobName jobName = parseReportJobName(dto.jobName());
         if (jobName == null) {
             // Never log the raw jobName: a valid one carries the report token.
-            log.error("Invalid job report jobName (length={})",
+            log.warn("Invalid job report jobName (length={})",
                 dto.jobName() == null ? 0 : dto.jobName().length());
             return false;
         }

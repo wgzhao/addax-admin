@@ -25,14 +25,15 @@ public class RedisConfigSubscriber
     public void subscribe()
     {
         listenerContainer.addMessageListener(this, new ChannelTopic(REDIS_CONFIG_CHANNEL));
-        log.info("Subscribed to redis config reload channel");
+        log.info("Subscribed to redis config reload channel {}", REDIS_CONFIG_CHANNEL);
     }
 
     @Override
     public void onMessage(@NonNull Message message, byte[] pattern)
     {
+        String body = null;
         try {
-            String body = new String(message.getBody());
+            body = new String(message.getBody());
             log.info("Received config reload notification from redis: {}", body);
             if (body.startsWith(UserAuthStateService.AUTH_STATE_MESSAGE_PREFIX)) {
                 userAuthStateService.invalidate(
@@ -44,7 +45,7 @@ public class RedisConfigSubscriber
             dictService.invalidateHiveTypeMapping();
         }
         catch (Exception e) {
-            log.error("Failed to handle config reload message", e);
+            log.error("Failed to handle config reload message, payload={}", body, e);
         }
     }
 }

@@ -29,11 +29,11 @@ public abstract class MasterOnlySchedulerSupport
     public final void initMasterLifecycle()
     {
         electionService.onBecameMaster(() -> {
-            log.info("Became master — starting {}", schedulerName());
+            log.info("Became master - starting {}", schedulerName());
             onBecameMaster();
         });
         electionService.onLostMaster(() -> {
-            log.info("Lost master — stopping {}", schedulerName());
+            log.info("Lost master - stopping {}", schedulerName());
             onLostMaster();
         });
         // Guard against the election tick firing before this @PostConstruct ran

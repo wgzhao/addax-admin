@@ -78,7 +78,7 @@ public class TaskService
             }
         }
         catch (Exception e) {
-            log.error("获取数据库任务状态失败", e);
+            log.error("Failed to query pending/running task counts from database", e);
         }
 
         return detailedStatus;
@@ -122,7 +122,7 @@ public class TaskService
             return rejection;
         }
         if (queueManager.isRefreshing()) {
-            log.info("当前正在更新参数/刷新表结构，拒绝直接提交任务：tableId={}", tableId);
+            log.info("Rejected direct task submit during schema refresh: tid={}", tableId);
             return TaskResultDto.failure("正在刷新表结构，暂时无法提交任务", 0);
         }
         if (queueManager.addTaskToQueue(tableId)) {
@@ -140,7 +140,7 @@ public class TaskService
             return rejection;
         }
         if (queueManager.isRefreshing()) {
-            log.info("当前正在更新参数/刷新表结构，拒绝直接提交任务：tableId={}", tableId);
+            log.info("Rejected direct task submit during schema refresh: tid={}", tableId);
             return TaskResultDto.failure("正在刷新表结构，暂时无法提交任务", 0);
         }
 
@@ -152,7 +152,7 @@ public class TaskService
             payload = objectMapper.writeValueAsString(map);
         }
         catch (Exception e) {
-            log.debug("Failed to serialize task payload for tid={}", tableId);
+            log.debug("Failed to serialize task payload for tid={}: {}", tableId, e.getMessage());
         }
 
         if (queueManager.addTaskToQueue(tableId, payload)) {
@@ -235,7 +235,7 @@ public class TaskService
                 return TaskResultDto.success("Kill request published", 0);
             }
             catch (Exception e) {
-                log.error("Failed to publish kill request for job {}", tid, e);
+                log.error("Failed to publish kill request for tid={} to channel={}", tid, channel, e);
                 return TaskResultDto.failure("Failed to publish kill request: " + e.getMessage(), 0);
             }
         }

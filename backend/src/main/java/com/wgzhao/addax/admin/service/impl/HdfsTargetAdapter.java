@@ -545,7 +545,7 @@ public class HdfsTargetAdapter
             JsonNode parameterNode = writer.get("parameter");
             if (!(parameterNode instanceof ObjectNode parameter))
             {
-                log.warn("Writer template has no parameter object, target HDFS settings not applied");
+                log.warn("Writer template has no parameter object, target HDFS settings not applied (path={})", path);
                 return renderedWriter;
             }
             if (StringUtils.isNotBlank(settings.defaultFS()))
@@ -565,7 +565,7 @@ public class HdfsTargetAdapter
         }
         catch (Exception e)
         {
-            log.warn("Failed to apply target HDFS settings to writer template: {}", e.getMessage());
+            log.warn("Failed to apply target HDFS settings to writer template (path={}): {}", path, e.getMessage());
             return renderedWriter;
         }
     }
@@ -606,7 +606,8 @@ public class HdfsTargetAdapter
             etlTable.getTargetDb(), etlTable.getTargetTable(), hiveColumns, etlTable.getTblComment(),
             bindings, storageFormat, hdfsPrefix, compressFormat);
 
-        log.info("create table sql:\n{}", createTableSql);
+        log.info("Creating Hive table for tid={} ({}.{}):\n{}",
+            etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), createTableSql);
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, createTableSql);
         try (Connection conn = connectFor(etlTable);
             Statement stmt = conn.createStatement()) {
@@ -619,7 +620,8 @@ public class HdfsTargetAdapter
 
             // If table did not exist before, skip ALTER/diff logic on first creation
             if (!existedBefore) {
-                log.info("Table {}.{} was newly created; skip alter diff on initial creation.", etlTable.getTargetDb(), etlTable.getTargetTable());
+                log.info("Hive table tid={} ({}.{}) newly created; skipping alter diff",
+                    etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable());
                 return true;
             }
 
@@ -675,12 +677,14 @@ public class HdfsTargetAdapter
             for (String ddl : alterDDLs) {
                 EtlJour j = jourService.addJour(etlTable.getId(), JourKind.UPDATE_TABLE, ddl);
                 try {
-                    log.info("apply hive alter: {}", ddl);
+                    log.info("Applying Hive alter for tid={} ({}.{}): {}",
+                        etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), ddl);
                     stmt.execute(ddl);
                     jourService.successJour(j);
                 }
                 catch (SQLException ex) {
-                    log.error("Failed to apply alter for {}.{}: {}", etlTable.getTargetDb(), etlTable.getTargetTable(), ddl, ex);
+                    log.error("Failed to apply Hive alter for tid={} ({}.{}): {}",
+                        etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), ddl, ex);
                     jourService.failJour(j, ex.getMessage());
                     invalidateOnConnectionError(etlTable, ex);
                     // continue trying next statements; optionally could break depending on config
@@ -689,7 +693,8 @@ public class HdfsTargetAdapter
             return true;
         }
         catch (SQLException e) {
-            log.warn("Failed to create or update hive table ({}.{}) ", etlTable.getTargetDb(), etlTable.getTargetTable(), e);
+            log.warn("Failed to create or update Hive table tid={} ({}.{})",
+                etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable(), e);
             jourService.failJour(etlJour, e.getMessage());
             invalidateOnConnectionError(etlTable, e);
             return false;
@@ -816,7 +821,7 @@ public class HdfsTargetAdapter
         }
         catch (SQLException e)
         {
-            log.error("Failed to check hive table existence for {}.{} ", db, name, e);
+            log.error("Failed to check Hive table existence for {}.{}", db, name, e);
             throw e;
         }
         return false;
@@ -868,7 +873,8 @@ public class HdfsTargetAdapter
                 sqlMax = queryMaxValue(table, columnName, datePartition, partValue);
             }
             catch (SQLException second) {
-                log.error("Failed to get max value for {}.{}", table.getTargetDb(), table.getTargetTable(), second);
+                log.error("Failed to get max value for tid={} ({}.{}), column={}",
+                    table.getId(), table.getTargetDb(), table.getTargetTable(), columnName, second);
                 return cached;
             }
         }
@@ -929,7 +935,7 @@ public class HdfsTargetAdapter
         String tableName = String.format("`%s`.`%s`", table.getTargetDb(), table.getTargetTable());
         String sql = String.format("SELECT MAX(`%s`) AS max_val FROM %s where %s = '%s'",
             columnName, tableName, datePartition, partValue);
-        log.info("getMaxValue sql: {}", sql);
+        log.debug("Querying Hive max value for tid={}: {}", table.getId(), sql);
         try (Connection conn = connectFor(table);
             Statement stmt = conn.createStatement();
             var rs = stmt.executeQuery(sql)) {

@@ -128,7 +128,7 @@ public class MongoSchemaInspector
         }
         catch (RuntimeException e)
         {
-            log.debug("estimatedDocumentCount failed: {}", e.getMessage());
+            log.debug("estimatedDocumentCount failed for {}: {}", coll.getNamespace().getFullName(), e.getMessage());
             return 0;
         }
     }

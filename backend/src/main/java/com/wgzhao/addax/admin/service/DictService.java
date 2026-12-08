@@ -713,7 +713,7 @@ public class DictService
             sysItemRepo.save(item);
             added++;
         }
-        log.info("日历字典 {} 生成完成：{} 年新增 {} 条", dictCode, year, added);
+        log.info("Generated calendar dict={}, year={}, added={}", dictCode, year, added);
         return added;
     }
 
@@ -753,7 +753,7 @@ public class DictService
         item.setItemValue(dateStr);
         item.setRemark("人工维护");
         sysItemRepo.save(item);
-        log.info("日历字典 {} 新增单日 {}", dictCode, dateStr);
+        log.info("Added calendar date: dict={}, date={}", dictCode, dateStr);
         return true;
     }
 
@@ -771,7 +771,7 @@ public class DictService
             return false;
         }
         sysItemRepo.delete(existing.get());
-        log.info("日历字典 {} 删除单日 {}", dictCode, dateStr);
+        log.info("Removed calendar date: dict={}, date={}", dictCode, dateStr);
         return true;
     }
 }

@@ -101,7 +101,7 @@ public class AuthController
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(401, "账号或密码不正确"));
         }
         catch (Exception ex) {
-            log.error("unexpected error during authentication", ex);
+            log.error("Unexpected error during authentication for user {}", authRequestDTO.username(), ex);
             auditRecorder.independentFailure("AUTH_LOGIN_FAILED", "AUTH", "WARNING",
                 "USER", authRequestDTO.username(), authRequestDTO.username(),
                 authRequestDTO.username(), "AUTH_INTERNAL_ERROR", ex,

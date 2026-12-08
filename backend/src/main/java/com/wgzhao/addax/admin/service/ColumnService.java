@@ -249,11 +249,12 @@ public class ColumnService
         }
         List<EtlColumn> existingColumns = etlColumnRepo.findAllByTidOrderByColumnId(etlTable.getId());
         if (existingColumns == null || existingColumns.isEmpty()) {
-            // 第一次创建，直接全量写入
-            log.info("[V2] no existing columns for tid {}, creating all", etlTable.getId());
+            log.debug("No existing columns for tid={} ({}.{}), creating all",
+                etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable());
             return createTableColumnsInternal(etlTable);
         }
-        log.info("[V2] updating table columns for tid {}.{} ({})", etlTable.getSourceDb(), etlTable.getSourceTable(), etlTable.getId());
+        log.debug("Updating table columns for tid={} ({}.{})",
+            etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable());
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.UPDATE_COLUMN, null);
 
         boolean changed = false;
@@ -267,7 +268,8 @@ public class ColumnService
                 // or the table has no visible columns: alert and skip. An
                 // empty list must not be treated as "all columns deleted",
                 // which would placeholder-delete every existing target column.
-                alertAndSkipFetch(etlTable, etlJour, "更新", "获取源表字段失败或源表无字段");
+                alertAndSkipFetch(etlTable, etlJour, "更新", "获取源表字段失败或源表无字段",
+                    "update", "source returned no columns", null);
                 return UPDATE_FAILED;
             }
             // name -> source column
@@ -383,16 +385,17 @@ public class ColumnService
         }
         catch (SourceAccessException e) {
             if (e.isUnavailable()) {
-                alertAndSkipFetch(etlTable, etlJour, "更新", "无法连接源数据库: " + e.getMessage());
-                log.error("[V2] failed to connect source for tid {}", etlTable.getId(), e);
+                alertAndSkipFetch(etlTable, etlJour, "更新", "无法连接源数据库: " + e.getMessage(),
+                    "update", "source database unavailable", e);
                 return UPDATE_SOURCE_UNAVAILABLE;
             }
-            alertAndSkipFetch(etlTable, etlJour, "更新", e.getMessage());
-            log.error("[V2] failed to update table columns for tid {}", etlTable.getId(), e);
+            alertAndSkipFetch(etlTable, etlJour, "更新", e.getMessage(),
+                "update", "failed to fetch source columns", e);
             return UPDATE_FAILED;
         }
 
-        log.info("[V2] table columns updated for tid {}, changed={}", etlTable.getId(), changed);
+        log.info("Updated table columns for tid={} ({}.{}), changed={}",
+            etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable(), changed);
         columnMappingService.reconcile(etlTable.getId());
         jourService.successJour(etlJour);
         return changed ? UPDATE_CHANGED : UPDATE_NO_CHANGE;
@@ -400,15 +403,23 @@ public class ColumnService
 
     /**
      * Alert on failure to fetch source table columns, mark the jour as failed
-     * and skip this round (action: 更新 or 创建).
+     * and skip this round.
      */
-    private void alertAndSkipFetch(VwEtlTableWithSource etlTable, EtlJour etlJour, String action, String reason)
+    private void alertAndSkipFetch(VwEtlTableWithSource etlTable, EtlJour etlJour,
+        String userAction, String userReason, String logAction, String logReason, Throwable cause)
     {
         String desc = String.format("%s.%s(%d)", etlTable.getSourceDb(), etlTable.getSourceTable(), etlTable.getId());
         alertService.sendToWeComRobot(
-            String.format("采集表 %s 字段%s失败，无法获取源表字段，原因：%s，已跳过本次%s", desc, action, reason, action));
-        jourService.failJour(etlJour, reason);
-        log.error("[V2] skip {} table columns for {}, reason: {}", action, desc, reason);
+            String.format("采集表 %s 字段%s失败，无法获取源表字段，原因：%s，已跳过本次%s", desc, userAction, userReason, userAction));
+        jourService.failJour(etlJour, userReason);
+        if (cause != null) {
+            log.error("Skipped column {} for tid={} ({}.{}): {}",
+                logAction, etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable(), logReason, cause);
+        }
+        else {
+            log.error("Skipped column {} for tid={} ({}.{}): {}",
+                logAction, etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable(), logReason);
+        }
     }
 
     /**
@@ -537,31 +548,34 @@ public class ColumnService
         if (etlTable == null) {
             return UPDATE_FAILED;
         }
-        log.info("first add table columns for tid {}.{} ({})", etlTable.getSourceDb(), etlTable.getSourceTable(), etlTable.getId());
+        log.debug("Creating table columns for tid={} ({}.{})",
+            etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable());
 
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.CREATE_COLUMN, null);
 
         try {
             List<EtlColumn> etlColumns = discoverColumns(etlTable);
             if (etlColumns == null || etlColumns.isEmpty()) {
-                alertAndSkipFetch(etlTable, etlJour, "创建", "获取源表字段失败或源表无字段");
+                alertAndSkipFetch(etlTable, etlJour, "创建", "获取源表字段失败或源表无字段",
+                    "create", "source returned no columns", null);
                 return UPDATE_FAILED;
             }
             etlColumnRepo.saveAll(etlColumns);
             columnMappingService.reconcile(etlTable.getId());
 
-            log.info("table columns created for tid {}, total {} columns", etlTable.getId(), etlColumns.size());
+            log.info("Created table columns for tid={} ({}.{}), columns={}",
+                etlTable.getId(), etlTable.getSourceDb(), etlTable.getSourceTable(), etlColumns.size());
             jourService.successJour(etlJour);
             return UPDATE_CHANGED;
         }
         catch (SourceAccessException e) {
             if (e.isUnavailable()) {
-                alertAndSkipFetch(etlTable, etlJour, "创建", "无法连接源数据库: " + e.getMessage());
-                log.error("failed to connect source for tid {}", etlTable.getId(), e);
+                alertAndSkipFetch(etlTable, etlJour, "创建", "无法连接源数据库: " + e.getMessage(),
+                    "create", "source database unavailable", e);
                 return UPDATE_SOURCE_UNAVAILABLE;
             }
-            alertAndSkipFetch(etlTable, etlJour, "创建", e.getMessage());
-            log.error("failed to create table columns for tid {}", etlTable.getId(), e);
+            alertAndSkipFetch(etlTable, etlJour, "创建", e.getMessage(),
+                "create", "failed to fetch source columns", e);
             return UPDATE_FAILED;
         }
     }

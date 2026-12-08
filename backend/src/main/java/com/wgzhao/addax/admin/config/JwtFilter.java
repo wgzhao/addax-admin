@@ -44,7 +44,6 @@ public class JwtFilter
     )
         throws ServletException, IOException
     {
-        log.debug("doFilterInternal with jwtFilter");
         String token = jwtService.resolveToken(request);
 
         if (token == null) {
@@ -67,7 +66,7 @@ public class JwtFilter
             return;
         }
         catch (JwtException | IllegalArgumentException ex) {
-            log.debug("Invalid JWT token: {}", ex.getMessage());
+            log.debug("Invalid JWT token for request {}: {}", request.getRequestURI(), ex.getMessage());
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",
                 "API", null, request.getRequestURI(), null, "TOKEN_INVALID", ex,
                 Map.of("reason", "invalid"));
@@ -84,7 +83,7 @@ public class JwtFilter
             return;
         }
 
-        log.debug("valid token, username: {}", username);
+        log.debug("Authenticated user={} for request {}", username, request.getRequestURI());
         UserAuthStateService.AuthState state = userAuthStateService.load(username);
         if (state == null || !state.enabled()) {
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",

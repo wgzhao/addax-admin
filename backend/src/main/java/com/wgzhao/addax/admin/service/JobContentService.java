@@ -169,12 +169,14 @@ public class JobContentService
         if (etlTable == null) {
             return TaskResultDto.failure("没有指定采集任务", 0);
         }
-        log.info("准备更新表 {}.{}({}) 的采集任务模板", etlTable.getTargetDb(), etlTable.getTargetTable(), etlTable.getId());
+        log.debug("Updating job template for tid={} ({}.{})",
+            etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable());
         EtlJour etlJour = jourService.addJour(etlTable.getId(), JourKind.ADDAX_JOB, null);
         try {
             buildJob(etlTable, context, clock, null, true);
             jourService.successJour(etlJour);
-            log.info("表 {}.{} 更新完成", etlTable.getTargetDb(), etlTable.getTargetTable());
+            log.info("Updated job template for tid={} ({}.{})",
+                etlTable.getId(), etlTable.getTargetDb(), etlTable.getTargetTable());
             return TaskResultDto.success("更新采集任务模板成功", 0);
         }
         catch (IncrementalPositionUnavailableException e) {
@@ -226,14 +228,14 @@ public class JobContentService
             JsonNode root = objectMapper.readTree(job);
             JsonNode contentNode = root.path("job").path("content");
             if (!(contentNode instanceof ObjectNode contentObject)) {
-                log.warn("任务模板结构不符合预期，缺少 job.content 对象，tid={}", etlTable.getId());
+                log.warn("Unexpected job template structure: missing job.content object, tid={}", etlTable.getId());
                 return job;
             }
             mergeConfigToParameter(contentObject, "writer", writerConfig, etlTable.getId());
             return objectMapper.writeValueAsString(root);
         }
         catch (Exception ex) {
-            log.warn("合并插件配置失败，tid={}, err={}", etlTable.getId(), ex.getMessage());
+            log.warn("Failed to merge writer plugin config, tid={}", etlTable.getId(), ex);
             return job;
         }
     }
@@ -244,13 +246,13 @@ public class JobContentService
             return;
         }
         if (!customConfig.isObject()) {
-            log.warn("{} 插件配置必须是 JSON 对象，tid={}", pluginName, tableId);
+            log.warn("Invalid {} plugin config: expected JSON object, tid={}", pluginName, tableId);
             return;
         }
 
         JsonNode pluginNode = contentObject.get(pluginName);
         if (!(pluginNode instanceof ObjectNode pluginObject)) {
-            log.warn("任务模板结构不符合预期，缺少 {} 对象，tid={}", pluginName, tableId);
+            log.warn("Unexpected job template structure: missing {} object, tid={}", pluginName, tableId);
             return;
         }
 
@@ -263,7 +265,7 @@ public class JobContentService
             parameterObject = objectNode;
         }
         else {
-            log.warn("任务模板结构不符合预期，{}.parameter 不是对象，tid={}", pluginName, tableId);
+            log.warn("Unexpected job template structure: {}.parameter is not an object, tid={}", pluginName, tableId);
             return;
         }
 

@@ -536,7 +536,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
         }
         if (!customConfig.isObject())
         {
-            log.warn("reader 插件配置必须是 JSON 对象，tid={}", table.getId());
+            log.warn("Invalid RDBMS reader plugin config: expected JSON object, tid={}", table.getId());
             return;
         }
         customConfig.properties().forEach(entry ->

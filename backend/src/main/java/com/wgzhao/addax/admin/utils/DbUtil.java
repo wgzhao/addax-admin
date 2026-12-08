@@ -464,8 +464,7 @@ public class DbUtil
             }
         }
         catch (SQLException e) {
-            // 可以记录日志
-            log.warn("getTableComment error", e);
+            log.warn("Failed to read table comment for {}.{}", dbName, tableName, e);
             return "";
         }
         return "";
@@ -563,7 +562,7 @@ public class DbUtil
             }
         }
         catch (SQLException e) {
-            log.warn("getTableCommentAndRowCount error", e);
+            log.warn("Failed to read table row count for {}.{}", dbName, tableName, e);
         }
         return rows;
     }
@@ -585,8 +584,9 @@ public class DbUtil
             }
         }
         catch (SQLException e) {
-            // 可能该版本无 comment 列，忽略并走回退
-            log.debug("ClickHouse read system.tables.comment failed, fallback to parse create_table_query", e);
+            // Older ClickHouse versions may lack the comment column; fall back to parsing DDL.
+            log.debug("ClickHouse system.tables.comment lookup failed for {}.{}, falling back to create_table_query",
+                dbName, tableName, e);
         }
         // 回退：读取 create_table_query 并用正则解析 COMMENT '...'
         try (PreparedStatement ps = conn.prepareStatement(
@@ -606,11 +606,11 @@ public class DbUtil
                 }
             }
             catch (SQLException e) {
-                log.debug("ClickHouse read create_table_query failed", e);
+                log.debug("ClickHouse create_table_query read failed for {}.{}", dbName, tableName, e);
             }
         }
         catch (SQLException e) {
-            log.debug("ClickHouse read create_table_query failed", e);
+            log.debug("ClickHouse create_table_query prepare failed for {}.{}", dbName, tableName, e);
         }
         return null;
     }

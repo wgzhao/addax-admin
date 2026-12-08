@@ -268,8 +268,8 @@ public class WorkerJobRunner
         }
         try {
             jobQueueService.completeCancelled(job.getId(), "Killed by user request", instanceId);
-            log.info("Task killed by user{}, marked queue job {} as cancelled",
-                swallowErrors ? " during exception path" : "", job.getId());
+            log.info("Task killed by user{}, marked queue job {} (tid={}) as cancelled",
+                swallowErrors ? " during exception path" : "", job.getId(), job.getTid());
         }
         catch (Exception e) {
             if (!swallowErrors) {
@@ -382,7 +382,7 @@ public class WorkerJobRunner
             }
         }
         catch (Exception e) {
-            log.debug("Failed to parse job payload for jobId={}", job.getId());
+            log.debug("Failed to parse job payload for jobId={} tid={}: {}", job.getId(), job.getTid(), e.getMessage());
         }
         if (username == null || username.isBlank()) {
             return;

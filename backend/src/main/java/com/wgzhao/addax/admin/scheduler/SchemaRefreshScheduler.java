@@ -108,15 +108,16 @@ public class SchemaRefreshScheduler
             if (outcome.skipped()) {
                 // Another run holds the lock or this node lost the master role mid-flight;
                 // a retry would only collide with the run that is already in progress.
-                log.info("Schema refresh skipped: {}", outcome.skipReason());
+                log.info("Schema refresh skipped: bizDate={}, reason={}", outcome.bizDate(), outcome.logSkipReason());
                 return;
             }
             if (outcome.success()) {
-                log.info("Schema refresh finished successfully");
+                log.info("Schema refresh finished: bizDate={}, durationMs={}", outcome.bizDate(), outcome.durationMs());
                 retryScheduled = false;
                 return;
             }
-            log.error("Schema refresh failed at stage {}, timedOut={}", outcome.stage(), outcome.timedOut());
+            log.error("Schema refresh failed: bizDate={}, stage={}, timedOut={}, durationMs={}",
+                outcome.bizDate(), outcome.stage(), outcome.timedOut(), outcome.durationMs());
             scheduleRetry();
         }
         catch (Exception e) {
