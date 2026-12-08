@@ -20,6 +20,10 @@
   import { ref } from 'vue';
   import tableService from '@/service/table-service';
   import { notify } from '@/stores/notifier';
+  import {
+    buildBatchSchemaRefreshErrorNotice,
+    buildBatchSchemaRefreshNotice,
+  } from '@/components/table/schema-refresh-notice';
 
   const open = defineModel<boolean>({ default: false });
   const loading = ref(false);
@@ -27,10 +31,11 @@
   const updateSchemaAll = async () => {
     try {
       const res = await tableService.updateSchema({ mode: 'all' });
-      notify(res || '强制更新全部表信息任务已启动', 'success');
+      const notice = buildBatchSchemaRefreshNotice('all', res);
+      notify(notice.text, notice.color);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      notify('强制更新失败: ' + msg, 'error');
+      const notice = buildBatchSchemaRefreshErrorNotice('all', err);
+      notify(notice.text, notice.color);
     }
   };
 
