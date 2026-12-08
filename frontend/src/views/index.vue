@@ -21,7 +21,7 @@
               v-model="rangeDays"
               :ranges="RANGES"
               :updated-at="updatedAt"
-              :loading="refreshing"
+              :loading="refreshing || pulseRefreshing"
               @refresh="refreshAll"
             />
 
@@ -253,7 +253,7 @@
   import TakeSecsHistogram from '@/components/dashboard/TakeSecsHistogram.vue';
   import SourceDurationTable from '@/components/dashboard/SourceDurationTable.vue';
   import { useExecutiveDashboard } from '@/composables/useExecutiveDashboard';
-  import { loadTodayPulse } from '@/composables/useTodayPulse';
+  import { loadTodayPulse, refreshing as pulseRefreshing } from '@/composables/useTodayPulse';
 
   const vuetifyTheme = useTheme();
   const isDark = computed(() => vuetifyTheme.current.value.dark);

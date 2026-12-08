@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue';
 import { monitorService } from '@/service/monitor-service';
 import settingsService from '@/service/settings-service';
 import { formatSeconds } from '@/utils/chart-colors';
@@ -38,11 +38,83 @@ const DAY_MINUTES = 24 * 60;
 const ALL_TICKS = Array.from({ length: 7 }, (_, i) => i * 240);
 
 // Why: the overview summary and the detail tab render the same payload, so the state lives
-// at module scope and is fetched once per page load
+// at module scope while active dashboard consumers are mounted
 const loading = ref(true);
+const refreshing = ref(false);
 const raw = ref<Row[]>([]);
 const switchTime = ref('');
+const updatedAt = ref('');
+const now = ref(new Date());
 let requested = false;
+let hasLoaded = false;
+let requestSeq = 0;
+
+// Why: align ticks to wall-clock minute boundaries so the "当前" marker flips on the minute
+// without polling every second, and ref-count consumers so timers never leak off the dashboard
+let activeConsumers = 0;
+let minuteTimer: ReturnType<typeof setTimeout> | null = null;
+let visibilityBound = false;
+
+const formatHourMinute = (date: Date) =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+
+const syncNow = () => {
+  now.value = new Date();
+};
+
+const clearMinuteTimer = () => {
+  if (minuteTimer !== null) {
+    clearTimeout(minuteTimer);
+    minuteTimer = null;
+  }
+};
+
+const scheduleNextMinute = () => {
+  clearMinuteTimer();
+  if (activeConsumers <= 0) return;
+  const remainder = Date.now() % 60_000;
+  // Why: add a small 50ms cushion so timer jitter never fires just before the minute rolls over
+  const delay = 60_000 - remainder + 50;
+  minuteTimer = setTimeout(() => {
+    syncNow();
+    scheduleNextMinute();
+  }, delay);
+};
+
+const handleVisibilityChange = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    // Why: background tabs throttle timers, so resync immediately on return
+    syncNow();
+    scheduleNextMinute();
+  }
+};
+
+const retainClock = () => {
+  activeConsumers += 1;
+  if (activeConsumers === 1) {
+    syncNow();
+    scheduleNextMinute();
+    if (typeof document !== 'undefined' && !visibilityBound) {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      visibilityBound = true;
+    }
+  }
+};
+
+const releaseClock = () => {
+  activeConsumers = Math.max(0, activeConsumers - 1);
+  if (activeConsumers === 0) {
+    clearMinuteTimer();
+    if (typeof document !== 'undefined' && visibilityBound) {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      visibilityBound = false;
+    }
+    // Why: allow a fresh fetch the next time the user navigates back to the dashboard
+    requested = false;
+  }
+};
+
+const nowMinutes = computed(() => now.value.getHours() * 60 + now.value.getMinutes());
 
 // Why: the API mixes "HH:mm:ss" and "yyyy-MM-dd HH:mm:ss"; taking the last token keeps
 // the date digits from being read as hours.
@@ -60,7 +132,7 @@ const toNumber = (value?: number | string) => {
 };
 
 export const rows = computed<PulseRow[]>(() => {
-  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const currentMinutes = nowMinutes.value;
   return raw.value
     .map(item => {
       const fullName = item.sys_name || '未知采集源';
@@ -75,7 +147,7 @@ export const rows = computed<PulseRow[]>(() => {
       const begin = timeToMinutes(item.t_begin_at) ?? start;
       let finish = timeToMinutes(item.t_finish_at);
       if (finish !== null && finish < begin) finish = DAY_MINUTES;
-      const end = running > 0 ? Math.max(begin, nowMinutes) : (finish ?? begin);
+      const end = running > 0 ? Math.max(begin, currentMinutes) : (finish ?? begin);
 
       const state: PulseRow['state'] =
         failed > 0
@@ -155,34 +227,65 @@ export const ticks = computed(() => {
   return ALL_TICKS.filter(tick => cutoverMinutes === null || Math.abs(tick - cutoverMinutes) > 60);
 });
 
-export const nowPct = computed(() => {
-  const now = new Date();
-  return ((now.getHours() * 60 + now.getMinutes()) / DAY_MINUTES) * 100;
-});
+export const nowPct = computed(() => (nowMinutes.value / DAY_MINUTES) * 100);
 
-export const nowLabel = computed(() => {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-});
+export const nowLabel = computed(() => formatHourMinute(now.value));
+
+export { refreshing, updatedAt };
 
 export async function loadTodayPulse(force = false) {
+  syncNow();
   if (requested && !force) return;
   requested = true;
-  loading.value = true;
+  const seq = ++requestSeq;
+  if (hasLoaded) refreshing.value = true;
+  else loading.value = true;
+
   const [result, config] = await Promise.allSettled([
     monitorService.fetchAccomplishList(),
     settingsService.getSettings(),
   ]);
-  raw.value =
-    result.status === 'fulfilled' ? (((result.value as unknown as Row[]) || []) as Row[]) : [];
+
+  if (seq !== requestSeq) return;
+
+  if (result.status === 'fulfilled') {
+    raw.value = ((result.value as unknown as Row[]) || []) as Row[];
+    hasLoaded = true;
+    syncNow();
+    updatedAt.value = formatHourMinute(now.value);
+  } else if (!hasLoaded) {
+    raw.value = [];
+  }
+
   if (config.status === 'fulfilled') {
     const value = (config.value as { SWITCH_TIME?: string } | null)?.SWITCH_TIME;
     if (value) switchTime.value = String(value);
   }
+
   loading.value = false;
+  refreshing.value = false;
 }
 
 export function useTodayPulse() {
+  if (getCurrentScope()) {
+    retainClock();
+    onScopeDispose(releaseClock);
+  } else {
+    syncNow();
+  }
   void loadTodayPulse();
-  return { loading, rows, counts, switchTime, switchLabel, cutoverPct, ticks, nowPct, nowLabel };
+  return {
+    loading,
+    refreshing,
+    updatedAt,
+    rows,
+    counts,
+    switchTime,
+    switchLabel,
+    cutoverPct,
+    ticks,
+    nowPct,
+    nowLabel,
+    refresh: () => loadTodayPulse(true),
+  };
 }
