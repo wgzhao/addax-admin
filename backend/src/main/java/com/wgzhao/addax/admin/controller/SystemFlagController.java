@@ -1,8 +1,8 @@
 package com.wgzhao.addax.admin.controller;
 
 import com.wgzhao.addax.admin.dto.DayCutOutcome;
+import com.wgzhao.addax.admin.service.DayCutRefreshService;
 import com.wgzhao.addax.admin.service.TaskQueueManager;
-import com.wgzhao.addax.admin.service.TaskService;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SystemFlagController
 {
     private final TaskQueueManager queueManager;
-    private final TaskService taskService;
+    private final DayCutRefreshService dayCutRefreshService;
 
     @GetMapping("/refresh/status")
     public RefreshStatus status()
@@ -34,7 +34,7 @@ public class SystemFlagController
     @PostMapping("/refresh/start")
     public ResponseEntity<String> startRefresh()
     {
-        DayCutOutcome outcome = taskService.updateParams();
+        DayCutOutcome outcome = dayCutRefreshService.runDayCutRefresh();
         if (outcome.skipped()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body("未执行切日刷新：" + outcome.skipReason());

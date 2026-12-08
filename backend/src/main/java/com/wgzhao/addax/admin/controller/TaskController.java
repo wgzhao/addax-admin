@@ -15,6 +15,7 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.service.AlertService;
 import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.FailureService;
+import com.wgzhao.addax.admin.service.FillbackService;
 import com.wgzhao.addax.admin.service.JobContentService;
 import com.wgzhao.addax.admin.service.TableService;
 import com.wgzhao.addax.admin.service.TaskQueueManager;
@@ -51,6 +52,7 @@ public class TaskController
      * 任务服务
      */
     private final TaskService taskService;
+    private final FillbackService fillbackService;
     /**
      * 队列管理器
      */
@@ -279,7 +281,7 @@ public class TaskController
             authzService.requireTableOperate(tid);
         }
         String username = getCurrentUsername();
-        FillbackResultDto result = taskService.fillback(
+        FillbackResultDto result = fillbackService.fillback(
             request.tids(), request.startDate(), request.endDate(), request.dates(), username);
         auditRecorder.accepted("COLLECTION_FILLBACK_SUBMITTED", "SCHEDULING", "CRITICAL", "ETL_TABLE",
             "fillback", "fillback", Map.of(
@@ -307,7 +309,7 @@ public class TaskController
         @RequestParam(name = "dates", required = false) String dates)
     {
         authzService.requireTableRead(tid);
-        return ResponseEntity.ok(ApiResponse.success(taskService.findCollectedDates(tid, dates)));
+        return ResponseEntity.ok(ApiResponse.success(fillbackService.findCollectedDates(tid, dates)));
     }
 
     /**
@@ -323,7 +325,7 @@ public class TaskController
         @RequestParam(name = "limit", defaultValue = "10") int limit)
     {
         authzService.requireTableRead(tid);
-        return ResponseEntity.ok(ApiResponse.success(taskService.findFillbackHistory(tid, limit)));
+        return ResponseEntity.ok(ApiResponse.success(fillbackService.findFillbackHistory(tid, limit)));
     }
 
     /**
@@ -340,7 +342,7 @@ public class TaskController
         @RequestParam(name = "batchId", required = false) String batchId)
     {
         authzService.requireTableRead(tid);
-        return ResponseEntity.ok(ApiResponse.success(taskService.getFillbackProgress(tid, batchId)));
+        return ResponseEntity.ok(ApiResponse.success(fillbackService.getFillbackProgress(tid, batchId)));
     }
 
     /**
