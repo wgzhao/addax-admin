@@ -7,8 +7,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
@@ -115,42 +113,11 @@ public class LegacySchemaUpgrade
         }
     }
 
-    /**
-     * Recreates the view when the database holds a definition this build no longer expects.
-     *
-     * <p>The definition ({@link EtlTableView#CREATE_SQL}) carries its own fingerprint and {@link
-     * EtlTableView} stores it as the view's comment, so "is the view current?" is answered by the view
-     * itself instead of by a list of columns that someone has to remember to update.</p>
-     */
     private void refreshView(Connection connection, Statement statement) throws SQLException
     {
-        if (EtlTableView.FINGERPRINT.equals(viewComment(connection)))
+        if (EtlTableView.reconcile(connection, statement))
         {
-            return;
-        }
-        statement.execute(EtlTableView.DROP_SQL);
-        statement.execute(EtlTableView.CREATE_SQL);
-        statement.execute(EtlTableView.commentSql());
-        log.info("Recreated {} to expose the columns this build reads", EtlTableView.NAME);
-    }
-
-    /**
-     * Comment of an existing {@code vw_etl_table_with_source}, {@code null} when it is missing or has no
-     * comment. Looked up through {@code pg_class} rather than {@code obj_description('…'::regclass)}
-     * because a missing relation must not raise here.
-     */
-    private String viewComment(Connection connection) throws SQLException
-    {
-        try (PreparedStatement ps = connection.prepareStatement(
-            "select obj_description(c.oid, 'pg_class') from pg_class c "
-                + "join pg_namespace n on n.oid = c.relnamespace "
-                + "where n.nspname = 'public' and c.relname = ?"))
-        {
-            ps.setString(1, EtlTableView.NAME);
-            try (ResultSet rs = ps.executeQuery())
-            {
-                return rs.next() ? rs.getString(1) : null;
-            }
+            log.info("Recreated {} to expose the columns this build reads", EtlTableView.NAME);
         }
     }
 }

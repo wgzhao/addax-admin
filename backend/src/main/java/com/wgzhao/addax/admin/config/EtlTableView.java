@@ -3,14 +3,20 @@ package com.wgzhao.addax.admin.config;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.HexFormat;
 
 /**
  * Single source of truth for the {@code vw_etl_table_with_source} definition.
  *
- * <p>The legacy schema upgrade step recreates the view from this definition, and {@link #FINGERPRINT} —
- * stored as the view's comment — is what tells a database whether the definition it holds is the current
- * one, so adding a column here is enough for every deployment to pick it up on its next start.</p>
+ * <p>{@code SchemaMigrationRunner} reconciles the view on every startup after versioned migrations
+ * finish, comparing the view's stored comment against {@link #FINGERPRINT}. Adding or changing a
+ * column here is therefore enough for every deployment to recreate the view on its next start, even
+ * after the legacy {@code V0003} migration step has already been recorded.</p>
  *
  * <p>{@code db/migration/V0001__baseline.sql} holds a snapshot for fresh installs; keep that one in sync
  * when this changes. It does not carry the fingerprint, so the first start of a fresh install recreates
@@ -84,6 +90,42 @@ public final class EtlTableView
     public static String commentSql()
     {
         return "comment on view public." + NAME + " is '" + FINGERPRINT + "'";
+    }
+
+    /**
+     * Recreates {@code vw_etl_table_with_source} when its stored comment does not match
+     * {@link #FINGERPRINT}. Safe to run on every startup inside the migration lock: a matching
+     * fingerprint exits after one catalog lookup without running DDL.
+     *
+     * @return {@code true} if the view was recreated
+     */
+    public static boolean reconcile(Connection connection, Statement statement) throws SQLException
+    {
+        if (FINGERPRINT.equals(viewComment(connection)))
+        {
+            return false;
+        }
+        statement.execute(DROP_SQL);
+        statement.execute(CREATE_SQL);
+        statement.execute(commentSql());
+        return true;
+    }
+
+    private static String viewComment(Connection connection) throws SQLException
+    {
+        // Query pg_class rather than obj_description('...'::regclass) so a missing view returns
+        // null instead of raising a relation-does-not-exist error.
+        try (PreparedStatement ps = connection.prepareStatement(
+            "select obj_description(c.oid, 'pg_class') from pg_class c "
+                + "join pg_namespace n on n.oid = c.relnamespace "
+                + "where n.nspname = 'public' and c.relname = ?"))
+        {
+            ps.setString(1, NAME);
+            try (ResultSet rs = ps.executeQuery())
+            {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
     }
 
     private EtlTableView()

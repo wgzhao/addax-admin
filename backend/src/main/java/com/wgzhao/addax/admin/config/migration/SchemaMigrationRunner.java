@@ -1,5 +1,6 @@
 package com.wgzhao.addax.admin.config.migration;
 
+import com.wgzhao.addax.admin.config.EtlTableView;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -134,6 +135,13 @@ public class SchemaMigrationRunner
                     log.info("{} migration V{} ({}): {}",
                         baseline ? "Baselined" : "Applied", step.version(), step.description(),
                         elapsed + "ms");
+                }
+                // Reconcile the view on every startup after versioned migrations so edits to
+                // EtlTableView.CREATE_SQL take effect even on databases that already ran V0003.
+                statement.execute("set search_path = public");
+                if (EtlTableView.reconcile(connection, statement))
+                {
+                    log.info("Recreated {} to match the current view definition", EtlTableView.NAME);
                 }
                 connection.commit();
                 if (executed > 0)

@@ -42,6 +42,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 /**
  * 采集表信息服务类，负责采集表的增删改查及资源刷新等业务操作
@@ -261,35 +264,48 @@ public class TableService
         return refreshTableResources(table);
     }
 
-    /**
-     * 异步刷新采集表资源
-     *
-     * @param table 采集表对象
-     */
-    @Async
-    public void refreshTableResourcesAsync(EtlTable table)
-    {
-        refreshTableResources(table);
-    }
+    /** Bounded concurrency for manual "refresh updated tables" runs to avoid flooding source/target DBs. */
+    private static final int UPDATED_REFRESH_CONCURRENCY = 4;
 
     /**
      * 刷新标记为 U 的表资源
-     * /
      */
-    private void refreshUpdatedTableResourcesInternal()
+    void refreshUpdatedTableResourcesInternal()
     {
         List<EtlTable> tables = etlTableRepo.findByStatusAndRetiredAtIsNull("U");
-        for (EtlTable table : tables) {
-            // cooperative cancellation: if current thread interrupted or refresh flag cleared, stop
-            if (Thread.currentThread().isInterrupted()) {
-                log.info("refreshUpdatedTableResources interrupted, stopping at table {}", table.getId());
-                break;
-            }
-            try {
-                refreshTableResourcesAsync(table);
-            }
-            catch (Exception e) {
-                log.error("Failed to refresh resources for table {}", table.getId(), e);
+        if (tables.isEmpty()) {
+            return;
+        }
+        // Run with bounded virtual-thread concurrency instead of self-invoking an @Async method
+        // (which bypassed Spring AOP and ran serially). ExecutorService.close() waits for every
+        // table refresh before the caller sends the completion notification.
+        Semaphore permits = new Semaphore(Math.min(tables.size(), UPDATED_REFRESH_CONCURRENCY));
+        try (ExecutorService executor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("table-refresh-", 0).factory())) {
+            for (EtlTable table : tables) {
+                if (Thread.currentThread().isInterrupted()) {
+                    log.info("refreshUpdatedTableResources interrupted, stopping at table {}", table.getId());
+                    executor.shutdownNow();
+                    break;
+                }
+                executor.submit(() -> {
+                    try {
+                        permits.acquire();
+                    }
+                    catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    try {
+                        refreshTableResources(table);
+                    }
+                    catch (Exception e) {
+                        log.error("Failed to refresh resources for table {}", table.getId(), e);
+                    }
+                    finally {
+                        permits.release();
+                    }
+                });
             }
         }
     }

@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.wgzhao.addax.admin.common.CalendarType;
 import com.wgzhao.addax.admin.model.SysItem;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -85,6 +86,9 @@ public class TradeCalendarService
 
     @Value("${calendar.trade.timeout-ms:15000}")
     private long timeoutMs;
+
+    private final Object httpClientLock = new Object();
+    private volatile HttpClient httpClient;
 
     /**
      * @param source         SSE（官方接口）或 FALLBACK（固定规则）
@@ -193,10 +197,6 @@ public class TradeCalendarService
         URI uri = URI.create(sourceUrl);
         log.info("获取 {} 年交易日历：{}", year, uri);
         String origin = uri.getScheme() + "://" + uri.getHost();
-        HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofMillis(Math.min(timeoutMs, 10_000)))
-            .sslContext(defaultTrustContext())
-            .build();
         HttpRequest request = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofMillis(timeoutMs))
             .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
@@ -205,12 +205,52 @@ public class TradeCalendarService
             .header("User-Agent", "addax-admin trade-calendar refresh")
             .POST(HttpRequest.BodyPublishers.ofString("year=" + year + "-01"))
             .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = httpClient().send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200)
         {
             throw new IllegalStateException("HTTP " + response.statusCode());
         }
         return parseRemote(response.body(), year);
+    }
+
+    /**
+     * Reuse a single HttpClient (and its trust store) across refreshes so repeated refreshes do not
+     * leak Java 21 selector threads or re-read JDK cacerts from disk on every call.
+     */
+    HttpClient httpClient() throws GeneralSecurityException, IOException
+    {
+        HttpClient existing = httpClient;
+        if (existing != null)
+        {
+            return existing;
+        }
+        synchronized (httpClientLock)
+        {
+            if (httpClient == null)
+            {
+                long connectTimeoutMs = timeoutMs > 0 ? Math.min(timeoutMs, 10_000) : 10_000;
+                httpClient = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                    .sslContext(defaultTrustContext())
+                    .build();
+            }
+            return httpClient;
+        }
+    }
+
+    @PreDestroy
+    public void closeHttpClient()
+    {
+        HttpClient toClose;
+        synchronized (httpClientLock)
+        {
+            toClose = httpClient;
+            httpClient = null;
+        }
+        if (toClose != null)
+        {
+            toClose.close();
+        }
     }
 
     /**
