@@ -585,13 +585,13 @@
 
   function loadRetryDates() {
     if (!retryDates.value.length) return;
-    selectedDates.value = [...retryDates.value].sort();
+    selectedDates.value = retryDates.value.toSorted();
     submitResult.value = null;
     void refreshCollected();
   }
 
   function groupDates(dates: string[]): DateRange[] {
-    const sorted = [...dates].sort();
+    const sorted = dates.toSorted();
     const ranges: DateRange[] = [];
     for (const date of sorted) {
       const last = ranges[ranges.length - 1];

@@ -382,16 +382,34 @@
       'SF Mono', 'Monaco', 'Inconsolata', 'Roboto Mono', 'Consolas', 'Courier New', monospace;
   }
 
-  .log-content::-webkit-scrollbar,
-  .log-list-wrap::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  .log-content,
+  .log-list-wrap {
+    /* Keep thumb contrast >= 3:1 against themed surfaces (WCAG 1.4.11). */
+    --scrollbar-thumb: rgba(var(--v-theme-on-surface), 0.45);
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
-  .log-content::-webkit-scrollbar-thumb,
-  .log-list-wrap::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: rgba(var(--v-theme-on-surface), 0.24);
+  @supports not (scrollbar-color: auto) {
+    .log-content,
+    .log-list-wrap {
+      /* Reset scrollbar-width so browsers supporting it without scrollbar-color
+         still honor the WebKit fallback pseudo-elements. */
+      scrollbar-width: auto;
+    }
+
+    .log-content::-webkit-scrollbar,
+    .log-list-wrap::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    .log-content::-webkit-scrollbar-thumb,
+    .log-list-wrap::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: var(--scrollbar-thumb);
+    }
   }
 
   .panel-state {

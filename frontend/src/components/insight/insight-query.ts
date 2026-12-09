@@ -91,15 +91,15 @@ export function insightFiltersToQuery(input: InsightFilters): Record<string, str
     query.days = String(input.days);
   }
   if (input.sourceIds.length) {
-    query.sources = [...input.sourceIds].sort((a, b) => a - b).join(',');
+    query.sources = input.sourceIds.toSorted((a, b) => a - b).join(',');
   }
   if (input.targetIds.length) {
-    query.targets = [...input.targetIds].sort((a, b) => a - b).join(',');
+    query.targets = input.targetIds.toSorted((a, b) => a - b).join(',');
   }
   const targetDb = input.targetDb.trim();
   if (targetDb) query.targetDb = targetDb;
-  if (input.calendars.length) query.calendars = [...input.calendars].sort().join(',');
-  if (input.dbTypes.length) query.dbTypes = [...input.dbTypes].sort().join(',');
+  if (input.calendars.length) query.calendars = input.calendars.toSorted().join(',');
+  if (input.dbTypes.length) query.dbTypes = input.dbTypes.toSorted().join(',');
   if (input.keyword.trim()) query.q = input.keyword.trim();
   if (input.minStaticDays > 0) query.minStaticDays = String(input.minStaticDays);
   return query;

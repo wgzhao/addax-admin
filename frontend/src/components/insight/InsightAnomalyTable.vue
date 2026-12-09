@@ -239,7 +239,7 @@
 
   function trendLabel(item: InsightItem): string {
     const values = trendValues(item);
-    const last = [...values].reverse().find(value => value != null);
+    const last = values.findLast(value => value != null);
     const metric = props.activeType === 'timeChange' ? '耗时' : '记录数';
     return `${item.sourceTable} ${metric}趋势，最近 ${last ?? '无数据'}`;
   }

@@ -107,7 +107,7 @@
   // Why: the overview deliberately shows the worst sources first, so a stalled source
   // can never hide behind a long tail of healthy ones
   const sorted = computed(() =>
-    [...props.ratios].sort(
+    props.ratios.toSorted(
       (a, b) =>
         percent(a) - percent(b) || gap(b) - gap(a) || a.source_name.localeCompare(b.source_name)
     )
