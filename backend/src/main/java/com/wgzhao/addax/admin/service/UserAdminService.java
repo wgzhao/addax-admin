@@ -154,6 +154,12 @@ public class UserAdminService
         }
 
         UserAdminDto beforeProfile = toUserAdminDto(normalizedUsername);
+        String nextAuthority = (dto.authority() != null && !dto.authority().isBlank())
+            ? normalizeAuthority(dto.authority())
+            : null;
+        if (nextAuthority != null && !Roles.ADMIN.equals(nextAuthority)) {
+            ensureNotLastEnabledAdmin(normalizedUsername, "不能降级最后一个启用的管理员账号");
+        }
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
         var builder = org.springframework.security.core.userdetails.User.withUserDetails(current);
 
@@ -180,13 +186,12 @@ public class UserAdminService
         }
 
         // 显式覆盖权限，避免不同 JdbcUserDetailsManager 配置导致角色未更新
-        if (dto.authority() != null && !dto.authority().isBlank()) {
-            String normalizedAuthority = normalizeAuthority(dto.authority());
+        if (nextAuthority != null) {
             jdbcTemplate.update("delete from authorities where username = ?", normalizedUsername);
             jdbcTemplate.update(
                 "insert into authorities(username, authority) values (?, ?)",
                 normalizedUsername,
-                normalizedAuthority
+                nextAuthority
             );
         }
 
@@ -248,6 +253,7 @@ public class UserAdminService
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
         }
+        ensureNotLastEnabledAdmin(normalizedUsername, "不能删除最后一个启用的管理员账号");
 
         manager.deleteUser(normalizedUsername);
         userAuthStateService.invalidateAfterCommit(normalizedUsername);
@@ -278,6 +284,9 @@ public class UserAdminService
         JdbcUserDetailsManager manager = getUserManager();
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
+        }
+        if (!enabled) {
+            ensureNotLastEnabledAdmin(normalizedUsername, "不能禁用最后一个启用的管理员账号");
         }
 
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
@@ -407,6 +416,31 @@ public class UserAdminService
     {
         if (!isCurrentUserAdmin()) {
             throw new ApiException(403, "仅管理员可执行该操作");
+        }
+    }
+
+    private void ensureNotLastEnabledAdmin(String targetUsername, String message)
+    {
+        // Lock all enabled admin rows in deterministic username order so concurrent demote,
+        // disable, or delete requests serialize instead of both passing a plain count check.
+        List<String> enabledAdmins = jdbcTemplate.queryForList(
+            "select u.username from users u " +
+            "where u.enabled = true " +
+            "and exists (" +
+            "  select 1 from authorities a " +
+            "  where a.username = u.username " +
+            "    and lower(trim(a.authority)) in ('admin', 'role_admin')" +
+            ") " +
+            "order by u.username for update",
+            String.class
+        );
+        if (!enabledAdmins.contains(targetUsername)) {
+            return;
+        }
+        boolean hasOtherEnabledAdmin = enabledAdmins.stream()
+            .anyMatch((username) -> !targetUsername.equals(username));
+        if (!hasOtherEnabledAdmin) {
+            throw new ApiException(400, message);
         }
     }
 }
