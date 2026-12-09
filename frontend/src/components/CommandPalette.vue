@@ -14,22 +14,33 @@
           v-model="keyword"
           type="text"
           class="palette-field"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="open"
+          aria-controls="command-palette-listbox"
+          :aria-activedescendant="activeItemId"
           placeholder="搜索页面、采集表，或输入操作…"
           aria-label="命令面板搜索"
           @keydown.down.prevent="move(1)"
           @keydown.up.prevent="move(-1)"
-          @keydown.enter.prevent="runActive"
+          @keydown.enter="onEnter"
         />
         <v-kbd class="palette-kbd">Esc</v-kbd>
       </div>
 
       <v-divider />
 
-      <div class="palette-list" role="listbox">
+      <div
+        id="command-palette-listbox"
+        class="palette-list"
+        role="listbox"
+        aria-label="命令面板结果"
+      >
         <template v-for="group in grouped" :key="group.name">
           <div class="palette-group">{{ group.name }}</div>
           <button
             v-for="item in group.items"
+            :id="optionId(item.id)"
             :key="item.id"
             type="button"
             class="palette-item"
@@ -244,9 +255,23 @@
     item.run();
   };
 
+  const optionId = (id: string) => `palette-option-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+  const activeItemId = computed(() => {
+    const item = items.value[active.value];
+    return item ? optionId(item.id) : undefined;
+  });
+
   const runActive = () => {
     const item = items.value[active.value];
     if (item) run(item);
+  };
+
+  const onEnter = (event: KeyboardEvent) => {
+    // Ignore IME confirmation Enter (keyCode 229 covers Safari's inverted compositionend order).
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    runActive();
   };
 
   const onKeydown = (event: KeyboardEvent) => {
@@ -279,6 +304,13 @@
     align-items: center;
     gap: 10px;
     padding: 14px 16px;
+  }
+
+  .palette-input:focus-within {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
   }
 
   .palette-field {

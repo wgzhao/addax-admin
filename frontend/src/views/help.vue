@@ -156,7 +156,7 @@
         />
       </aside>
 
-      <main class="help-main">
+      <div class="help-main">
         <div class="help-mobile-nav">
           <v-autocomplete
             :model-value="currentSlug"
@@ -177,7 +177,7 @@
           <div class="help-markdown" v-html="renderedHtml" />
         </article>
         <v-alert v-else type="info" variant="tonal">没有可显示的手册章节。</v-alert>
-      </main>
+      </div>
 
       <aside class="help-rail">
         <HelpToc :headings="currentChapter?.headings || []" @select="onTocSelect" />

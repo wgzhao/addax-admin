@@ -21,6 +21,10 @@ export const useAppTheme = () => {
     () => themeStore.theme,
     value => {
       theme.change(value);
+      // Sync root color-scheme so native scrollbars and form controls match the active theme.
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.colorScheme = value;
+      }
     },
     { immediate: true }
   );

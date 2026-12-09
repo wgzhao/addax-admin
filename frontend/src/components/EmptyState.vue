@@ -1,12 +1,7 @@
 <template>
   <v-row justify="center" class="py-12">
     <v-col cols="12" md="8">
-      <v-card
-        class="pa-8 text-center empty-card"
-        elevation="1"
-        role="region"
-        aria-label="Empty state"
-      >
+      <v-card class="pa-8 text-center empty-card" elevation="1">
         <div class="mx-auto mb-4">
           <v-img
             v-if="illustration"
@@ -17,7 +12,7 @@
             contain
           />
 
-          <div v-else class="empty-illustration mx-auto mb-4" role="img" aria-hidden="true">
+          <div v-else class="empty-illustration mx-auto mb-4" aria-hidden="true">
             <svg
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 120 120"
@@ -60,12 +55,9 @@
 
         <div class="text-title-large font-weight-medium mt-2">{{ title }}</div>
 
-        <div
-          v-if="description"
-          class="text-body-large my-4"
-          aria-live="polite"
-          v-html="description"
-        ></div>
+        <div v-if="description" class="text-body-large my-4" aria-live="polite">
+          {{ description }}
+        </div>
 
         <div class="d-flex justify-center flex-wrap actions">
           <v-btn
