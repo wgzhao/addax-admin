@@ -2584,12 +2584,12 @@
     font-size: 12.5px;
     line-height: 1.55;
     resize: vertical;
-    outline: none;
   }
 
-  .json-editor:focus {
+  .json-editor:focus-visible {
     border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 1px rgb(var(--v-theme-primary));
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 1px;
   }
 
   .json-editor--tall {

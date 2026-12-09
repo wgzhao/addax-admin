@@ -108,7 +108,9 @@
                     <v-icon size="18" :color="addaxValidation.success ? 'success' : 'error'">
                       {{ addaxValidation.success ? 'mdi-check-circle' : 'mdi-alert-circle' }}
                     </v-icon>
-                    <span>{{ addaxValidation.success ? 'Addax 目录校验通过' : 'Addax 目录校验未通过' }}</span>
+                    <span>{{
+                      addaxValidation.success ? 'Addax 目录校验通过' : 'Addax 目录校验未通过'
+                    }}</span>
                   </div>
                   <ul class="addax-check__list">
                     <li
@@ -117,7 +119,9 @@
                       class="addax-check__item"
                       :class="`is-${item.status}`"
                     >
-                      <v-icon size="16" :color="checkIconColor(item.status)">{{ checkIcon(item.status) }}</v-icon>
+                      <v-icon size="16" :color="checkIconColor(item.status)">{{
+                        checkIcon(item.status)
+                      }}</v-icon>
                       <div class="addax-check__body">
                         <span class="addax-check__label">{{ item.label }}</span>
                         <span class="addax-check__msg">{{ item.message }}</span>
@@ -273,11 +277,15 @@
               <span class="contract-error-text">
                 <template v-if="activeContract.missing.length">
                   缺少占位符
-                  <code v-for="t in activeContract.missing" :key="t" class="contract-token">{{ t }}</code>
+                  <code v-for="t in activeContract.missing" :key="t" class="contract-token">{{
+                    t
+                  }}</code>
                 </template>
                 <template v-if="activeContract.extra.length">
                   多余占位符
-                  <code v-for="t in activeContract.extra" :key="t" class="contract-token">{{ t }}</code>
+                  <code v-for="t in activeContract.extra" :key="t" class="contract-token">{{
+                    t
+                  }}</code>
                 </template>
               </span>
             </div>
@@ -352,7 +360,7 @@
 <script setup lang="ts">
   import PageHeader from '@/components/PageHeader.vue';
   import ConfirmDialog from '@/components/ConfirmDialog.vue';
-  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { onBeforeRouteLeave } from 'vue-router';
   import { notify } from '@/stores/notifier';
   import settingsService, { AddaxValidationResult } from '@/service/settings-service';
@@ -669,8 +677,8 @@
   );
 
   const allContractsValid = () =>
-    (Object.keys(templateRefs) as TemplateKey[]).every(key =>
-      contractViolation(templateRefs[key].value, key).valid
+    (Object.keys(templateRefs) as TemplateKey[]).every(
+      key => contractViolation(templateRefs[key].value, key).valid
     );
   const validationText = computed(() => {
     switch (templateAnalysis.value.state) {
@@ -985,14 +993,35 @@
 
   const reload = () => loadSettings();
 
-  const onScroll = () => {
-    const marker = window.scrollY + Math.min(window.innerHeight * 0.35, 360);
-    let current = 'cfg-basic';
-    for (const item of sections.value) {
-      const el = document.getElementById(item.id);
-      if (el && el.offsetTop <= marker) current = item.id;
+  let sectionObserver: IntersectionObserver | null = null;
+  const visibleSections = new Set<string>();
+
+  const disconnectSectionObserver = () => {
+    sectionObserver?.disconnect();
+    sectionObserver = null;
+    visibleSections.clear();
+  };
+
+  // Track active navigation section via IntersectionObserver to avoid layout reads on every scroll tick.
+  const observeSections = () => {
+    disconnectSectionObserver();
+    if (typeof IntersectionObserver === 'undefined') return;
+    const ids = sections.value.map(item => item.id);
+    sectionObserver = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visibleSections.add(entry.target.id);
+          else visibleSections.delete(entry.target.id);
+        }
+        const firstVisible = ids.find(id => visibleSections.has(id));
+        if (firstVisible) activeSection.value = firstVisible;
+      },
+      { rootMargin: '-15% 0px -65% 0px', threshold: 0 }
+    );
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) sectionObserver.observe(el);
     }
-    activeSection.value = current;
   };
 
   const discardOpen = ref(false);
@@ -1032,14 +1061,25 @@
     }
   );
 
+  watch(
+    [loading, () => sections.value.map(item => item.id).join(',')],
+    ([isLoading]) => {
+      if (isLoading) {
+        disconnectSectionObserver();
+        return;
+      }
+      void nextTick(observeSections);
+    },
+    { flush: 'post' }
+  );
+
   onMounted(() => {
     loadSettings();
-    window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('beforeunload', onBeforeUnload);
   });
 
   onBeforeUnmount(() => {
-    window.removeEventListener('scroll', onScroll);
+    disconnectSectionObserver();
     window.removeEventListener('beforeunload', onBeforeUnload);
   });
 </script>

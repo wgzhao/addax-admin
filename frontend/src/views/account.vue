@@ -46,6 +46,7 @@
 
             <v-form
               v-if="editingProfile"
+              ref="profileFormRef"
               v-model="profileFormValid"
               class="account-profile-form"
               @submit.prevent="saveProfile"
@@ -56,6 +57,7 @@
               <v-text-field
                 v-model="profileForm.displayName"
                 label="姓名"
+                autocomplete="name"
                 variant="outlined"
                 density="compact"
                 :rules="[displayNameRule]"
@@ -64,6 +66,12 @@
               <v-text-field
                 v-model="profileForm.email"
                 label="邮箱"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 variant="outlined"
                 density="compact"
                 :rules="[emailRule]"
@@ -86,7 +94,7 @@
                   type="submit"
                   color="primary"
                   :loading="savingProfile"
-                  :disabled="!profileFormValid || savingProfile"
+                  :disabled="savingProfile"
                   data-testid="account-save-profile"
                 >
                   保存
@@ -180,6 +188,7 @@
             <v-expand-transition>
               <v-form
                 v-if="passwordFormOpen"
+                ref="passwordFormRef"
                 v-model="passwordFormValid"
                 class="account-password-form"
                 @submit.prevent="submitPassword"
@@ -187,33 +196,75 @@
                 <v-text-field
                   v-model="currentPassword"
                   label="当前密码"
-                  type="password"
+                  :type="showCurrentPassword ? 'text' : 'password'"
                   autocomplete="current-password"
                   variant="outlined"
                   density="compact"
                   :rules="[requiredRule]"
                   data-testid="account-current-password"
-                />
+                >
+                  <template #append-inner>
+                    <button
+                      type="button"
+                      class="password-toggle"
+                      :aria-pressed="showCurrentPassword"
+                      :aria-label="showCurrentPassword ? '隐藏当前密码' : '显示当前密码'"
+                      @click="showCurrentPassword = !showCurrentPassword"
+                    >
+                      <v-icon size="16">{{
+                        showCurrentPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
+                      }}</v-icon>
+                    </button>
+                  </template>
+                </v-text-field>
                 <v-text-field
                   v-model="newPassword"
                   label="新密码"
-                  type="password"
+                  :type="showNewPassword ? 'text' : 'password'"
                   autocomplete="new-password"
                   variant="outlined"
                   density="compact"
                   :rules="[requiredRule, minLengthRule]"
                   data-testid="account-new-password"
-                />
+                >
+                  <template #append-inner>
+                    <button
+                      type="button"
+                      class="password-toggle"
+                      :aria-pressed="showNewPassword"
+                      :aria-label="showNewPassword ? '隐藏新密码' : '显示新密码'"
+                      @click="showNewPassword = !showNewPassword"
+                    >
+                      <v-icon size="16">{{
+                        showNewPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
+                      }}</v-icon>
+                    </button>
+                  </template>
+                </v-text-field>
                 <v-text-field
                   v-model="confirmPassword"
                   label="确认新密码"
-                  type="password"
+                  :type="showConfirmPassword ? 'text' : 'password'"
                   autocomplete="new-password"
                   variant="outlined"
                   density="compact"
                   :rules="[requiredRule, matchRule]"
                   data-testid="account-confirm-password"
-                />
+                >
+                  <template #append-inner>
+                    <button
+                      type="button"
+                      class="password-toggle"
+                      :aria-pressed="showConfirmPassword"
+                      :aria-label="showConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
+                      @click="showConfirmPassword = !showConfirmPassword"
+                    >
+                      <v-icon size="16">{{
+                        showConfirmPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
+                      }}</v-icon>
+                    </button>
+                  </template>
+                </v-text-field>
                 <div class="account-form-actions">
                   <v-btn variant="text" :disabled="submittingPassword" @click="closePasswordForm">
                     取消
@@ -222,7 +273,7 @@
                     type="submit"
                     color="primary"
                     :loading="submittingPassword"
-                    :disabled="!passwordFormValid || submittingPassword"
+                    :disabled="submittingPassword"
                     data-testid="account-submit-password"
                   >
                     提交
@@ -337,8 +388,19 @@
   };
 
   // Profile edit: only descriptive fields; the server rejects anything else on this endpoint.
+  type ValidatableForm = { validate: () => Promise<{ valid: boolean }>; $el?: HTMLElement };
+
+  const focusFirstInvalid = (formEl?: HTMLElement) => {
+    formEl
+      ?.querySelector<HTMLElement>(
+        '[aria-invalid="true"], .v-input--error input, .v-input--error textarea'
+      )
+      ?.focus();
+  };
+
   const editingProfile = ref(false);
   const savingProfile = ref(false);
+  const profileFormRef = ref<ValidatableForm | null>(null);
   const profileFormValid = ref(false);
   const profileForm = ref({ displayName: '', email: '', remark: '' });
 
@@ -361,7 +423,12 @@
   };
 
   const saveProfile = async () => {
-    if (!profileFormValid.value || savingProfile.value) return;
+    if (savingProfile.value) return;
+    const result = await profileFormRef.value?.validate();
+    if (result && !result.valid) {
+      focusFirstInvalid(profileFormRef.value?.$el);
+      return;
+    }
     savingProfile.value = true;
     try {
       const updated = (await userService.updateMe({
@@ -393,11 +460,15 @@
 
   // Password form
   const passwordFormOpen = ref(false);
+  const passwordFormRef = ref<ValidatableForm | null>(null);
   const passwordFormValid = ref(false);
   const submittingPassword = ref(false);
   const currentPassword = ref('');
   const newPassword = ref('');
   const confirmPassword = ref('');
+  const showCurrentPassword = ref(false);
+  const showNewPassword = ref(false);
+  const showConfirmPassword = ref(false);
 
   const requiredRule = (value: string) => !!value || '此字段为必填项';
   const minLengthRule = (value: string) => (value || '').length >= 6 || '密码长度至少为6个字符';
@@ -407,6 +478,9 @@
     currentPassword.value = '';
     newPassword.value = '';
     confirmPassword.value = '';
+    showCurrentPassword.value = false;
+    showNewPassword.value = false;
+    showConfirmPassword.value = false;
     passwordFormOpen.value = true;
   };
 
@@ -415,7 +489,12 @@
   };
 
   const submitPassword = async () => {
-    if (!passwordFormValid.value || submittingPassword.value) return;
+    if (submittingPassword.value) return;
+    const result = await passwordFormRef.value?.validate();
+    if (result && !result.valid) {
+      focusFirstInvalid(passwordFormRef.value?.$el);
+      return;
+    }
     if (newPassword.value !== confirmPassword.value) {
       notify('两次密码输入不一致', 'warning');
       return;
@@ -446,6 +525,22 @@
 <style scoped lang="scss">
   .account-page {
     background: rgb(var(--v-theme-surface));
+  }
+
+  .password-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px;
+    border: none;
+    border-radius: var(--ds-radius-sm);
+    background: transparent;
+    color: var(--ds-text-2);
+    cursor: pointer;
+  }
+
+  .password-toggle:hover {
+    color: rgb(var(--v-theme-on-surface));
   }
 
   .account-col {

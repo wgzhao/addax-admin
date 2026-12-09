@@ -8,12 +8,16 @@
     </v-card-title>
     <v-card-text class="pa-0">
       <div class="chart-body" :data-chart-state="state" :style="{ height: `${height}px` }">
-        <div v-if="state === 'loading'" class="chart-placeholder">加载中…</div>
-        <div v-else-if="state === 'error'" class="chart-placeholder text-error">
+        <div v-if="state === 'loading'" class="chart-placeholder" role="status" aria-live="polite">
+          加载中…
+        </div>
+        <div v-else-if="state === 'error'" class="chart-placeholder text-error" role="alert">
           加载失败：{{ error || '未知错误' }}
         </div>
         <div v-else-if="state === 'empty'" class="chart-placeholder">暂无数据</div>
-        <slot v-else />
+        <figure v-else class="chart-figure" role="img" :aria-label="chartAriaLabel">
+          <slot />
+        </figure>
       </div>
     </v-card-text>
     <slot name="footer" />
@@ -21,9 +25,10 @@
 </template>
 
 <script setup lang="ts">
+  import { computed } from 'vue';
   import type { ChartDataState } from '@/composables/useChartData';
 
-  withDefaults(
+  const props = withDefaults(
     defineProps<{
       title: string;
       subtitle?: string;
@@ -32,6 +37,10 @@
       error?: string | null;
     }>(),
     { height: 320, error: null }
+  );
+
+  const chartAriaLabel = computed(() =>
+    props.subtitle ? `${props.title}（${props.subtitle}）图表` : `${props.title}图表`
   );
 </script>
 
@@ -54,6 +63,13 @@
   .chart-body {
     position: relative;
     width: 100%;
+  }
+
+  .chart-figure {
+    position: relative;
+    margin: 0;
+    width: 100%;
+    height: 100%;
   }
 
   .chart-placeholder {
