@@ -154,6 +154,15 @@ public class UserAdminService
         }
 
         UserAdminDto beforeProfile = toUserAdminDto(normalizedUsername);
+        String nextAuthority = (dto.authority() != null && !dto.authority().isBlank())
+            ? normalizeAuthority(dto.authority())
+            : null;
+        if (nextAuthority != null
+            && !Roles.ADMIN.equals(nextAuthority)
+            && beforeProfile.enabled()
+            && Roles.ADMIN.equals(Roles.highest(beforeProfile.authorities()))) {
+            ensureOtherEnabledAdminExists(normalizedUsername, "不能降级最后一个启用的管理员账号");
+        }
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
         var builder = org.springframework.security.core.userdetails.User.withUserDetails(current);
 
@@ -180,13 +189,12 @@ public class UserAdminService
         }
 
         // 显式覆盖权限，避免不同 JdbcUserDetailsManager 配置导致角色未更新
-        if (dto.authority() != null && !dto.authority().isBlank()) {
-            String normalizedAuthority = normalizeAuthority(dto.authority());
+        if (nextAuthority != null) {
             jdbcTemplate.update("delete from authorities where username = ?", normalizedUsername);
             jdbcTemplate.update(
                 "insert into authorities(username, authority) values (?, ?)",
                 normalizedUsername,
-                normalizedAuthority
+                nextAuthority
             );
         }
 
@@ -248,6 +256,9 @@ public class UserAdminService
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
         }
+        if (isEnabledAdmin(normalizedUsername)) {
+            ensureOtherEnabledAdminExists(normalizedUsername, "不能删除最后一个启用的管理员账号");
+        }
 
         manager.deleteUser(normalizedUsername);
         userAuthStateService.invalidateAfterCommit(normalizedUsername);
@@ -278,6 +289,9 @@ public class UserAdminService
         JdbcUserDetailsManager manager = getUserManager();
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
+        }
+        if (!enabled && isEnabledAdmin(normalizedUsername)) {
+            ensureOtherEnabledAdminExists(normalizedUsername, "不能禁用最后一个启用的管理员账号");
         }
 
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
@@ -407,6 +421,34 @@ public class UserAdminService
     {
         if (!isCurrentUserAdmin()) {
             throw new ApiException(403, "仅管理员可执行该操作");
+        }
+    }
+
+    private boolean isEnabledAdmin(String username)
+    {
+        Integer count = jdbcTemplate.queryForObject(
+            "select count(*) from users u join authorities a on u.username = a.username " +
+            "where u.username = ? and u.enabled = true " +
+            "and lower(trim(a.authority)) in ('admin', 'role_admin')",
+            Integer.class,
+            username
+        );
+        return count != null && count > 0;
+    }
+
+    private void ensureOtherEnabledAdminExists(String excludedUsername, String message)
+    {
+        // Prevent self-lockout when only one enabled admin account remains.
+        Integer otherAdmins = jdbcTemplate.queryForObject(
+            "select count(distinct u.username) from users u " +
+            "join authorities a on u.username = a.username " +
+            "where u.enabled = true and u.username <> ? " +
+            "and lower(trim(a.authority)) in ('admin', 'role_admin')",
+            Integer.class,
+            excludedUsername
+        );
+        if (otherAdmins == null || otherAdmins <= 0) {
+            throw new ApiException(400, message);
         }
     }
 }

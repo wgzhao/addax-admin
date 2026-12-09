@@ -68,6 +68,10 @@ COPY frontend/nginx.conf /etc/nginx/http.d/default.conf
 # Create backend-related directories
 RUN mkdir -p /app/logs /app/drivers /app/config /app/job
 
+# Provide a lightweight CLI wrapper for emergency password recovery via `docker exec -it <container> addax-reset-password [username]`
+RUN printf '#!/bin/sh\nexec java -Dspring.config.additional-location=optional:file:/app/config/application.properties -Dloader.main=com.wgzhao.addax.admin.AdminApplication -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher --reset-password "$@"\n' \
+  > /usr/local/bin/addax-reset-password && chmod +x /usr/local/bin/addax-reset-password
+
 # Expose backend and frontend ports
 EXPOSE 50601 80
 

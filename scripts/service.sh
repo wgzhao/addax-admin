@@ -176,6 +176,15 @@ status() {
     fi
 }
 
+reset_password() {
+    [ -f "$ENV_FILE" ] && . "$ENV_FILE"
+    if [ -z "$JAR_MAIN" ] || [ ! -f "$JAR_MAIN" ]; then
+        echo "Error: cannot find $APP_NAME jar in $LIB_DIR." >&2
+        return 1
+    fi
+    java $JAVA_OPTS -cp "${JAR_MAIN}" org.springframework.boot.loader.launch.PropertiesLauncher --reset-password "$@"
+}
+
 case "$1" in
     start)
         start
@@ -190,8 +199,12 @@ case "$1" in
     status)
         status
         ;;
+    reset-password)
+        shift
+        reset_password "$@"
+        ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status}"
+        echo "Usage: $0 {start|stop|restart|status|reset-password [username] [--password-stdin]}"
         exit 1
         ;;
 esac

@@ -110,6 +110,18 @@ t_order_${biz_date_short}
 
 默认账号 `admin`，默认密码 `admin123`。首次登录后请立即修改。
 
+如果管理员忘记密码，可在宿主机或容器内直接通过命令行重置（无需重启服务，不依赖数据库客户端）：
+
+```bash
+# 物理机部署
+/opt/app/addax-admin/bin/service.sh reset-password admin
+
+# Docker 部署
+docker exec -it addax-admin addax-reset-password admin
+```
+
+重置后新密码立即生效，被禁用的账号会自动重新启用，旧登录令牌最多 10 秒后失效。
+
 ## 多节点如何配置权重
 
 每个节点设置不同的 `WEIGHT`（`0.0` - `1.0`），节点实际并发 = 节点最大并发 × `WEIGHT`。所有节点必须连接同一个 Redis 和 PostgreSQL。

@@ -67,3 +67,12 @@ JWT 中携带账号的 `auth_version`。角色变更、停用/启用账号和修
 
 **能否给普通用户限制到某几个采集源可见？**
 当前模型不支持按读取范围过滤。授权只控制写操作，读取对所有登录账号开放。
+
+**管理员忘记密码怎么办？**
+在部署机器或容器内执行应急重置命令（不启动 Web 服务，无需重启应用，重置时会同时重新启用账号并使旧令牌在 10 秒内失效）：
+
+- 物理机 / 宿主机部署：`/opt/app/addax-admin/bin/service.sh reset-password admin`
+- Docker 部署：`docker exec -it addax-admin addax-reset-password admin`
+- 非交互式脚本：可通过管道配合 `--password-stdin` 传入新密码（至少 6 位）。
+
+同时系统会阻止删除、禁用或降级最后一个启用的 `admin` 账号，避免误操作自锁。
