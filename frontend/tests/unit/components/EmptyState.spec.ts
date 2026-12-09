@@ -31,6 +31,16 @@ describe('EmptyState', () => {
     expect(wrapper.emitted('action')).toEqual([[0]]);
   });
 
+  it('renders HTML-like description as plain text to prevent XSS', () => {
+    const payload = '<img src=x onerror=alert(1)>';
+    const wrapper = mountWithVuetify(EmptyState, {
+      props: { description: payload },
+    });
+    const desc = wrapper.find('[aria-live="polite"]');
+    expect(desc.text()).toBe(payload);
+    expect(desc.find('img').exists()).toBe(false);
+  });
+
   it('renders no action buttons when the list is empty', () => {
     const wrapper = mountWithVuetify(EmptyState, {
       props: { primary: { label: '创建' }, actions: [] },

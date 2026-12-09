@@ -1,5 +1,9 @@
 @use './cjk';
 
+:root {
+  color-scheme: light;
+}
+
 html,
 body,
 #app,
@@ -76,6 +80,7 @@ body,
 }
 
 .v-theme--dark {
+  color-scheme: dark;
   --ds-border-subtle: rgba(var(--v-theme-on-surface), 0.14);
   --ds-border-default: rgba(var(--v-theme-on-surface), 0.18);
   --ds-border-strong: rgba(var(--v-theme-on-surface), 0.26);
