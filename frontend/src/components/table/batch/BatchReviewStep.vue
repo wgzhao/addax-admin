@@ -310,7 +310,7 @@
       filter.value === 'ALL'
         ? rows.value
         : rows.value.filter(row => row.plan.status === filter.value);
-    return [...filtered].sort((a, b) => statusRank(a.plan.status) - statusRank(b.plan.status));
+    return filtered.toSorted((a, b) => statusRank(a.plan.status) - statusRank(b.plan.status));
   });
 
   const statusRank = (status: string) => (status === 'ERROR' ? 0 : status === 'WARNING' ? 1 : 2);

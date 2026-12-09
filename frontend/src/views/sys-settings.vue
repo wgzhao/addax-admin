@@ -108,7 +108,9 @@
                     <v-icon size="18" :color="addaxValidation.success ? 'success' : 'error'">
                       {{ addaxValidation.success ? 'mdi-check-circle' : 'mdi-alert-circle' }}
                     </v-icon>
-                    <span>{{ addaxValidation.success ? 'Addax 目录校验通过' : 'Addax 目录校验未通过' }}</span>
+                    <span>{{
+                      addaxValidation.success ? 'Addax 目录校验通过' : 'Addax 目录校验未通过'
+                    }}</span>
                   </div>
                   <ul class="addax-check__list">
                     <li
@@ -117,7 +119,9 @@
                       class="addax-check__item"
                       :class="`is-${item.status}`"
                     >
-                      <v-icon size="16" :color="checkIconColor(item.status)">{{ checkIcon(item.status) }}</v-icon>
+                      <v-icon size="16" :color="checkIconColor(item.status)">{{
+                        checkIcon(item.status)
+                      }}</v-icon>
                       <div class="addax-check__body">
                         <span class="addax-check__label">{{ item.label }}</span>
                         <span class="addax-check__msg">{{ item.message }}</span>
@@ -273,11 +277,15 @@
               <span class="contract-error-text">
                 <template v-if="activeContract.missing.length">
                   缺少占位符
-                  <code v-for="t in activeContract.missing" :key="t" class="contract-token">{{ t }}</code>
+                  <code v-for="t in activeContract.missing" :key="t" class="contract-token">{{
+                    t
+                  }}</code>
                 </template>
                 <template v-if="activeContract.extra.length">
                   多余占位符
-                  <code v-for="t in activeContract.extra" :key="t" class="contract-token">{{ t }}</code>
+                  <code v-for="t in activeContract.extra" :key="t" class="contract-token">{{
+                    t
+                  }}</code>
                 </template>
               </span>
             </div>
@@ -669,8 +677,8 @@
   );
 
   const allContractsValid = () =>
-    (Object.keys(templateRefs) as TemplateKey[]).every(key =>
-      contractViolation(templateRefs[key].value, key).valid
+    (Object.keys(templateRefs) as TemplateKey[]).every(
+      key => contractViolation(templateRefs[key].value, key).valid
     );
   const validationText = computed(() => {
     switch (templateAnalysis.value.state) {
@@ -1001,9 +1009,9 @@
   onBeforeRouteLeave(() => {
     if (!dirty.value) return true;
     discardOpen.value = true;
-    return new Promise<boolean>(resolve => {
-      leaveResolver = resolve;
-    });
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    leaveResolver = resolve;
+    return promise;
   });
 
   const confirmLeave = () => {

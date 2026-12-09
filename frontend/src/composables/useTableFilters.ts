@@ -71,20 +71,20 @@ export function filtersToQuery(input: TableFilters): Record<string, string> {
   const query: Record<string, string> = {};
   const q = input.q.trim();
   if (q) query.q = q;
-  if (input.statuses.length) query.status = [...input.statuses].sort().join(',');
+  if (input.statuses.length) query.status = input.statuses.toSorted().join(',');
   if (input.scope !== 'CURRENT') query.scope = input.scope;
   if (input.sourceIds.length) {
-    query.source = [...input.sourceIds].sort((a, b) => a - b).join(',');
+    query.source = input.sourceIds.toSorted((a, b) => a - b).join(',');
   }
   if (input.sourceEnabled !== 'ANY') query.sourceEnabled = input.sourceEnabled;
   if (input.targetIds.length) {
-    query.targets = [...input.targetIds].sort((a, b) => a - b).join(',');
+    query.targets = input.targetIds.toSorted((a, b) => a - b).join(',');
   }
   const targetDb = input.targetDb.trim();
   if (targetDb) query.targetDb = targetDb;
   if (input.targetEnabled !== 'ANY') query.targetEnabled = input.targetEnabled;
-  if (input.writeModes.length) query.writeModes = [...input.writeModes].sort().join(',');
-  if (input.schemaModes.length) query.schemaModes = [...input.schemaModes].sort().join(',');
+  if (input.writeModes.length) query.writeModes = input.writeModes.toSorted().join(',');
+  if (input.schemaModes.length) query.schemaModes = input.schemaModes.toSorted().join(',');
   if (input.durationFrom) query.durationFrom = input.durationFrom;
   if (input.durationTo) query.durationTo = input.durationTo;
   if (input.endFrom) query.endFrom = input.endFrom;
