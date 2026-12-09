@@ -157,11 +157,8 @@ public class UserAdminService
         String nextAuthority = (dto.authority() != null && !dto.authority().isBlank())
             ? normalizeAuthority(dto.authority())
             : null;
-        if (nextAuthority != null
-            && !Roles.ADMIN.equals(nextAuthority)
-            && beforeProfile.enabled()
-            && Roles.ADMIN.equals(Roles.highest(beforeProfile.authorities()))) {
-            ensureOtherEnabledAdminExists(normalizedUsername, "不能降级最后一个启用的管理员账号");
+        if (nextAuthority != null && !Roles.ADMIN.equals(nextAuthority)) {
+            ensureNotLastEnabledAdmin(normalizedUsername, "不能降级最后一个启用的管理员账号");
         }
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
         var builder = org.springframework.security.core.userdetails.User.withUserDetails(current);
@@ -256,9 +253,7 @@ public class UserAdminService
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
         }
-        if (isEnabledAdmin(normalizedUsername)) {
-            ensureOtherEnabledAdminExists(normalizedUsername, "不能删除最后一个启用的管理员账号");
-        }
+        ensureNotLastEnabledAdmin(normalizedUsername, "不能删除最后一个启用的管理员账号");
 
         manager.deleteUser(normalizedUsername);
         userAuthStateService.invalidateAfterCommit(normalizedUsername);
@@ -290,8 +285,8 @@ public class UserAdminService
         if (!manager.userExists(normalizedUsername)) {
             throw new ApiException(404, "账号不存在");
         }
-        if (!enabled && isEnabledAdmin(normalizedUsername)) {
-            ensureOtherEnabledAdminExists(normalizedUsername, "不能禁用最后一个启用的管理员账号");
+        if (!enabled) {
+            ensureNotLastEnabledAdmin(normalizedUsername, "不能禁用最后一个启用的管理员账号");
         }
 
         UserDetails current = manager.loadUserByUsername(normalizedUsername);
@@ -424,30 +419,27 @@ public class UserAdminService
         }
     }
 
-    private boolean isEnabledAdmin(String username)
+    private void ensureNotLastEnabledAdmin(String targetUsername, String message)
     {
-        Integer count = jdbcTemplate.queryForObject(
-            "select count(*) from users u join authorities a on u.username = a.username " +
-            "where u.username = ? and u.enabled = true " +
-            "and lower(trim(a.authority)) in ('admin', 'role_admin')",
-            Integer.class,
-            username
+        // Lock all enabled admin rows in deterministic username order so concurrent demote,
+        // disable, or delete requests serialize instead of both passing a plain count check.
+        List<String> enabledAdmins = jdbcTemplate.queryForList(
+            "select u.username from users u " +
+            "where u.enabled = true " +
+            "and exists (" +
+            "  select 1 from authorities a " +
+            "  where a.username = u.username " +
+            "    and lower(trim(a.authority)) in ('admin', 'role_admin')" +
+            ") " +
+            "order by u.username for update",
+            String.class
         );
-        return count != null && count > 0;
-    }
-
-    private void ensureOtherEnabledAdminExists(String excludedUsername, String message)
-    {
-        // Prevent self-lockout when only one enabled admin account remains.
-        Integer otherAdmins = jdbcTemplate.queryForObject(
-            "select count(distinct u.username) from users u " +
-            "join authorities a on u.username = a.username " +
-            "where u.enabled = true and u.username <> ? " +
-            "and lower(trim(a.authority)) in ('admin', 'role_admin')",
-            Integer.class,
-            excludedUsername
-        );
-        if (otherAdmins == null || otherAdmins <= 0) {
+        if (!enabledAdmins.contains(targetUsername)) {
+            return;
+        }
+        boolean hasOtherEnabledAdmin = enabledAdmins.stream()
+            .anyMatch((username) -> !targetUsername.equals(username));
+        if (!hasOtherEnabledAdmin) {
             throw new ApiException(400, message);
         }
     }

@@ -46,6 +46,7 @@ public final class PasswordResetCli
 
     private static final String DEFAULT_DRIVER = "org.postgresql.Driver";
     private static final String AUDIT_ACTION = "USER_PASSWORD_RESET_CLI";
+    private static final long DEFAULT_AUTH_STATE_CACHE_TTL_MS = 10_000L;
 
     private PasswordResetCli()
     {
@@ -98,6 +99,17 @@ public final class PasswordResetCli
             return 0;
         }
 
+        // Validate datasource configuration before prompting for a password so misconfiguration
+        // fails fast without making the operator type credentials first.
+        RuntimeConfig runtimeConfig;
+        try {
+            runtimeConfig = resolveRuntimeConfig(env, sysProps, workingDir);
+        }
+        catch (IllegalStateException ex) {
+            err.println("Error: " + ex.getMessage());
+            return 1;
+        }
+
         String newPassword;
         try {
             newPassword = parsed.passwordStdin()
@@ -117,29 +129,20 @@ public final class PasswordResetCli
             return 1;
         }
 
-        DatasourceConfig dsConfig;
-        try {
-            dsConfig = resolveDatasourceConfig(env, sysProps, workingDir);
-        }
-        catch (IllegalStateException ex) {
-            err.println("Error: " + ex.getMessage());
-            return 1;
-        }
-
-        try (Connection conn = connectionFactory.open(dsConfig)) {
+        try (Connection conn = connectionFactory.open(runtimeConfig.datasource())) {
             ResetResult result = resetPassword(conn, parsed.username(), newPassword, encoder);
             if (!result.found()) {
                 err.println("Error: user '" + parsed.username() + "' not found.");
                 return 1;
             }
-            recordAuditBestEffort(conn, parsed.username(), result.reEnabled(), err);
+            recordAuditBestEffort(conn, parsed.username(), result.reEnabled(), env, err);
+            String invalidationNotice = formatInvalidationNotice(runtimeConfig.authStateCacheTtlMs());
             if (result.reEnabled()) {
                 out.println("Password reset for '" + parsed.username()
-                    + "' (account re-enabled). Existing sessions will be invalidated within 10 seconds.");
+                    + "' (account re-enabled). " + invalidationNotice);
             }
             else {
-                out.println("Password reset for '" + parsed.username()
-                    + "'. Existing sessions will be invalidated within 10 seconds.");
+                out.println("Password reset for '" + parsed.username() + "'. " + invalidationNotice);
             }
             return 0;
         }
@@ -210,21 +213,58 @@ public final class PasswordResetCli
         Path workingDir
     )
     {
+        return resolveRuntimeConfig(env, sysProps, workingDir).datasource();
+    }
+
+    static RuntimeConfig resolveRuntimeConfig(
+        Map<String, String> env,
+        Properties sysProps,
+        Path workingDir
+    )
+    {
         ConfigurableEnvironment environment = buildEnvironment(env, sysProps, workingDir);
         String url = environment.getProperty("spring.datasource.url");
         String username = environment.getProperty("spring.datasource.username");
         String password = environment.getProperty("spring.datasource.password");
         String driverClassName = environment.getProperty("spring.datasource.driver-class-name", DEFAULT_DRIVER);
+        long authStateCacheTtlMs = parseLongOrDefault(
+            environment.getProperty("auth.state-cache-ttl-ms"),
+            DEFAULT_AUTH_STATE_CACHE_TTL_MS
+        );
 
         if (url == null || url.isBlank()) {
             throw new IllegalStateException("spring.datasource.url is not configured.");
         }
-        return new DatasourceConfig(
+        DatasourceConfig datasource = new DatasourceConfig(
             url.trim(),
             username == null ? "" : username,
             password == null ? "" : password,
             driverClassName == null || driverClassName.isBlank() ? DEFAULT_DRIVER : driverClassName.trim()
         );
+        return new RuntimeConfig(datasource, authStateCacheTtlMs);
+    }
+
+    private static long parseLongOrDefault(String raw, long defaultValue)
+    {
+        if (raw == null || raw.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        }
+        catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+
+    static String formatInvalidationNotice(long authStateCacheTtlMs)
+    {
+        if (authStateCacheTtlMs <= 0L) {
+            return "Existing sessions are invalidated immediately.";
+        }
+        long seconds = Math.max(1L, (authStateCacheTtlMs + 999L) / 1000L);
+        return "Existing sessions will be invalidated within " + seconds
+            + (seconds == 1L ? " second." : " seconds.");
     }
 
     private static ConfigurableEnvironment buildEnvironment(
@@ -259,22 +299,18 @@ public final class PasswordResetCli
         MutablePropertySources sources = environment.getPropertySources();
         int idx = 0;
 
-        // Higher-precedence external locations declared via spring.config.location / additional-location
-        for (String key : List.of("spring.config.additional-location", "spring.config.location")) {
-            String rawLocations = environment.getProperty(key);
-            if (rawLocations == null || rawLocations.isBlank()) {
-                continue;
-            }
-            for (String entry : rawLocations.split(",")) {
-                Path candidate = resolveConfigLocation(entry, workingDir);
-                if (candidate != null && Files.isRegularFile(candidate)) {
-                    addFilePropertySource(sources, "config-" + (idx++), candidate);
-                }
-            }
-        }
+        // Higher-precedence external locations declared via spring.config.additional-location / location.
+        // Iterate comma-separated lists in reverse so later entries override earlier ones, matching Boot.
+        String additionalLocations = environment.getProperty("spring.config.additional-location");
+        idx = addConfigLocationList(sources, additionalLocations, workingDir, idx);
 
-        // Default Spring Boot external config locations relative to the working directory
-        if (workingDir != null) {
+        String explicitLocations = environment.getProperty("spring.config.location");
+        boolean hasExplicitLocations = explicitLocations != null && !explicitLocations.isBlank();
+        if (hasExplicitLocations) {
+            idx = addConfigLocationList(sources, explicitLocations, workingDir, idx);
+        }
+        else if (workingDir != null) {
+            // Default Spring Boot external config locations apply when spring.config.location is unset.
             Path configDirFile = workingDir.resolve("config").resolve("application.properties");
             if (Files.isRegularFile(configDirFile)) {
                 addFilePropertySource(sources, "workdir-config", configDirFile);
@@ -298,6 +334,27 @@ public final class PasswordResetCli
         }
 
         return environment;
+    }
+
+    private static int addConfigLocationList(
+        MutablePropertySources sources,
+        String rawLocations,
+        Path workingDir,
+        int startIdx
+    )
+    {
+        if (rawLocations == null || rawLocations.isBlank()) {
+            return startIdx;
+        }
+        String[] entries = rawLocations.split(",");
+        int idx = startIdx;
+        for (int i = entries.length - 1; i >= 0; i--) {
+            Path candidate = resolveConfigLocation(entries[i], workingDir);
+            if (candidate != null && Files.isRegularFile(candidate)) {
+                addFilePropertySource(sources, "config-" + (idx++), candidate);
+            }
+        }
+        return idx;
     }
 
     private static Path resolveConfigLocation(String rawEntry, Path workingDir)
@@ -424,6 +481,7 @@ public final class PasswordResetCli
         Connection conn,
         String username,
         boolean reEnabled,
+        Map<String, String> env,
         PrintStream err
     )
     {
@@ -440,7 +498,7 @@ public final class PasswordResetCli
             """;
         String changedFields = reEnabled ? "[\"password\",\"enabled\"]" : "[\"password\"]";
         String metadata = "{\"source\":\"cli\",\"reEnabled\":" + reEnabled + "}";
-        String nodeId = resolveNodeId();
+        String nodeId = resolveNodeId(env);
         try {
             if (!conn.getAutoCommit()) {
                 conn.setAutoCommit(true);
@@ -462,9 +520,9 @@ public final class PasswordResetCli
         }
     }
 
-    private static String resolveNodeId()
+    static String resolveNodeId(Map<String, String> env)
     {
-        String hostname = System.getenv("HOSTNAME");
+        String hostname = env == null ? null : env.get("HOSTNAME");
         if (hostname != null && !hostname.isBlank()) {
             return hostname.trim();
         }
@@ -479,11 +537,13 @@ public final class PasswordResetCli
     private static void printUsage(PrintStream out)
     {
         out.println("Usage: --reset-password [username] [--password-stdin]");
+        out.println("       --reset-password -u, --username <username> [--password-stdin]");
         out.println();
         out.println("Reset a user password and re-enable the account without starting the web server.");
-        out.println("  username           Account to reset (default: " + DEFAULT_USERNAME + ")");
-        out.println("  --password-stdin   Read the new password from standard input (for non-TTY usage)");
-        out.println("  -h, --help         Show this help message");
+        out.println("  username                Account to reset (default: " + DEFAULT_USERNAME + ")");
+        out.println("  -u, --username <name>   Specify the account to reset");
+        out.println("  --password-stdin        Read the new password from standard input (for non-TTY usage)");
+        out.println("  -h, --help              Show this help message");
     }
 
     record ParsedArgs(String username, boolean passwordStdin, boolean help)
@@ -491,6 +551,10 @@ public final class PasswordResetCli
     }
 
     record DatasourceConfig(String url, String username, String password, String driverClassName)
+    {
+    }
+
+    record RuntimeConfig(DatasourceConfig datasource, long authStateCacheTtlMs)
     {
     }
 

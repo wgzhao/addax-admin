@@ -120,7 +120,7 @@ t_order_${biz_date_short}
 docker exec -it addax-admin addax-reset-password admin
 ```
 
-重置后新密码立即生效，被禁用的账号会自动重新启用，旧登录令牌最多 10 秒后失效。
+重置后新密码立即生效，被禁用的账号会自动重新启用，旧登录令牌默认最多 10 秒后失效（由 `auth.state-cache-ttl-ms` 控制）。
 
 ## 多节点如何配置权重
 
