@@ -50,6 +50,15 @@
       :mongo="table.dbType === 'mongodb'"
       :es="table.dbType === 'elasticsearch'"
     />
+    <ConfirmDialog
+      v-model="leaveDialogOpen"
+      title="放弃未保存的修改？"
+      message="当前编辑内容尚未保存，离开后修改将会丢失。"
+      confirm-text="放弃并离开"
+      cancel-text="继续编辑"
+      @confirm="confirmLeave"
+      @cancel="cancelLeave"
+    />
   </v-form>
 </template>
 
@@ -69,6 +78,7 @@
   import TableDetailCommandBar from './detail/TableDetailCommandBar.vue';
   import TableDetailEditForm from './detail/TableDetailEditForm.vue';
   import TableDetailState from './detail/TableDetailState.vue';
+  import ConfirmDialog from '@/components/ConfirmDialog.vue';
   import { useAuthStore } from '@/stores/auth';
 
   const route = useRoute();
@@ -143,7 +153,36 @@
     markClean();
   };
 
-  const canLeave = () => !dirty.value || window.confirm('还有未保存的修改，确定要离开当前编辑吗？');
+  const leaveDialogOpen = ref(false);
+  let leaveResolver: ((value: boolean) => void) | null = null;
+
+  const canLeave = (): boolean | Promise<boolean> => {
+    if (!dirty.value) return true;
+    leaveDialogOpen.value = true;
+    return new Promise<boolean>(resolve => {
+      leaveResolver = resolve;
+    });
+  };
+
+  const confirmLeave = () => {
+    leaveDialogOpen.value = false;
+    leaveResolver?.(true);
+    leaveResolver = null;
+  };
+
+  const cancelLeave = () => {
+    leaveDialogOpen.value = false;
+    leaveResolver?.(false);
+    leaveResolver = null;
+  };
+
+  // Resolve pending leave guard if the dialog is dismissed via Escape or backdrop click.
+  watch(leaveDialogOpen, open => {
+    if (!open && leaveResolver) {
+      leaveResolver(false);
+      leaveResolver = null;
+    }
+  });
 
   watch(
     [table, readerPluginConfigText, writerPluginConfigText],

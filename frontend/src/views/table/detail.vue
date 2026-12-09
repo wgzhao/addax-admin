@@ -116,7 +116,7 @@
   const router = useRouter();
   const authStore = useAuthStore();
 
-  const detailRef = useTemplateRef<{ canLeave: () => boolean }>('detailRef');
+  const detailRef = useTemplateRef<{ canLeave: () => boolean | Promise<boolean> }>('detailRef');
 
   // Derived from the detail response below: callers such as the failure center deep-link here
   // without an identity parameter, and a caller-supplied title could disagree with the table.
@@ -201,12 +201,12 @@
     { immediate: true }
   );
 
-  const handleTabChange = (nextTab: unknown) => {
+  const handleTabChange = async (nextTab: unknown) => {
     const target = String(nextTab);
     if (target === currentTab.value) return;
     // Tabs render lazily, so a deep link to another tab leaves the info editor unmounted; an
     // unmounted editor holds no unsaved edits and must not block the switch.
-    if (detailRef.value && !detailRef.value.canLeave()) return;
+    if (detailRef.value && !(await detailRef.value.canLeave())) return;
     // A real navigation wins over a deep link whose permissions were still resolving.
     pendingOperatorTab.value = null;
     currentTab.value = target;

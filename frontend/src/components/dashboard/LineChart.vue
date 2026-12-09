@@ -1,5 +1,10 @@
 <template>
-  <div class="chart-wrapper" :class="{ 'dark-mode': isDark }">
+  <div
+    class="chart-wrapper"
+    :class="{ 'dark-mode': isDark }"
+    role="img"
+    aria-label="近 12 个月数据采集量趋势图"
+  >
     <Line
       v-if="chartReady"
       :key="isDark ? 'dark' : 'light'"

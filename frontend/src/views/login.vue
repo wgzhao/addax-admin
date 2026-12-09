@@ -10,7 +10,7 @@
       </div>
 
       <div class="brand-message">
-        <h1>让数据采集像水电一样可靠</h1>
+        <h2>让数据采集像水电一样可靠</h2>
         <p>
           统一纳管采集源、目标端与采集表，实时掌握运行健康、数据质量与 SLA，
           让数据团队把时间花在数据上，而不是排障上。
@@ -41,11 +41,11 @@
 
     <section class="login-panel" aria-label="登录">
       <div class="panel-head">
-        <h2>登录</h2>
+        <h1>登录</h1>
         <p>使用系统账号登录以继续</p>
       </div>
 
-      <v-form v-model="form" class="login-form" @submit.prevent="login">
+      <v-form ref="formRef" v-model="form" class="login-form" @submit.prevent="login">
         <v-text-field
           v-model="auth.username"
           :readonly="loading"
@@ -56,6 +56,7 @@
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
+          enterkeyhint="next"
           label="用户名"
           prepend-inner-icon="mdi-account-circle"
           variant="outlined"
@@ -65,7 +66,7 @@
         />
         <v-text-field
           v-model="auth.password"
-          type="password"
+          :type="showPassword ? 'text' : 'password'"
           :readonly="loading"
           :rules="[required]"
           class="modern-input"
@@ -74,16 +75,31 @@
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
+          enterkeyhint="done"
           label="密码"
           prepend-inner-icon="mdi-lock"
           variant="outlined"
           density="comfortable"
           flat
           color="primary"
-        />
+        >
+          <template #append-inner>
+            <button
+              type="button"
+              class="password-toggle"
+              :aria-pressed="showPassword"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              @click="showPassword = !showPassword"
+            >
+              <v-icon size="18">{{
+                showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
+              }}</v-icon>
+            </button>
+          </template>
+        </v-text-field>
 
         <v-btn
-          :disabled="!form"
+          :disabled="loading"
           :loading="loading"
           block
           color="primary"
@@ -120,7 +136,11 @@
   } from '@/config/branding';
   import { APP_ENV_LABEL, APP_VERSION } from '@/config/version';
 
+  const formRef = ref<{ validate: () => Promise<{ valid: boolean }>; $el?: HTMLElement } | null>(
+    null
+  );
   const form = ref(false);
+  const showPassword = ref(false);
   const auth = ref({
     username: '',
     password: '',
@@ -135,6 +155,15 @@
   }
 
   async function login() {
+    if (loading.value) return;
+    const result = await formRef.value?.validate();
+    if (result && !result.valid) {
+      const firstInvalid = formRef.value?.$el?.querySelector<HTMLElement>(
+        '[aria-invalid="true"], .v-input--error input'
+      );
+      firstInvalid?.focus();
+      return;
+    }
     loading.value = true;
     try {
       const res: any = await authService.login(auth.value);
@@ -215,7 +244,7 @@
     color: var(--ds-text-3);
   }
 
-  .brand-message h1 {
+  .brand-message h2 {
     margin: 0;
     max-width: 560px;
     font-size: clamp(26px, 3vw, 38px);
@@ -279,7 +308,7 @@
     box-shadow: 0 18px 48px rgba(2, 6, 23, 0.08);
   }
 
-  .panel-head h2 {
+  .panel-head h1 {
     margin: 0;
     font-size: 22px;
     font-weight: 600;
@@ -296,6 +325,22 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+
+  .password-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border: none;
+    border-radius: var(--ds-radius-sm);
+    background: transparent;
+    color: var(--ds-text-2);
+    cursor: pointer;
+  }
+
+  .password-toggle:hover {
+    color: rgb(var(--v-theme-on-surface));
   }
 
   .login-btn {

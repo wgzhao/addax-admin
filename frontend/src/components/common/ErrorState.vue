@@ -16,7 +16,7 @@
       variant="text"
       :href="helpUrl"
       target="_blank"
-      rel="noopener"
+      rel="noopener noreferrer"
     >
       帮助
     </v-btn>

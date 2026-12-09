@@ -1245,11 +1245,16 @@
   }
 
   .editor-nav__item:hover,
-  .editor-nav__item:focus-visible,
   .editor-nav__item.is-active {
     background: rgba(var(--v-theme-primary), 0.1);
     color: rgb(var(--v-theme-primary));
-    outline: none;
+  }
+
+  .editor-nav__item:focus-visible {
+    background: rgba(var(--v-theme-primary), 0.1);
+    color: rgb(var(--v-theme-primary));
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
   }
 
   .editor-nav__item + .editor-nav__item {
