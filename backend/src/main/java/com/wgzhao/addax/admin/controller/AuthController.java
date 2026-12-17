@@ -187,7 +187,7 @@ public class AuthController
         if (dto.newPassword().equals(dto.currentPassword())) {
             return ChangePasswordResponse.error(400, "新密码不能与当前密码相同");
         }
-        if (DefaultPasswordPolicy.isDefaultPassword(username, dto.newPassword())) {
+        if (DefaultPasswordPolicy.isAnyDefaultPassword(dto.newPassword())) {
             return ChangePasswordResponse.error(400, "不能将密码设置为系统默认密码");
         }
 

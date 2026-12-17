@@ -25,4 +25,14 @@ class DefaultPasswordPolicyTest
         assertFalse(DefaultPasswordPolicy.isDefaultPassword(null, "admin123"));
         assertFalse(DefaultPasswordPolicy.isDefaultPassword("admin", null));
     }
+
+    @Test
+    void recognizesAnyBuiltInDefaultPasswordAcrossAllAccounts()
+    {
+        assertTrue(DefaultPasswordPolicy.isAnyDefaultPassword("admin123"));
+        assertTrue(DefaultPasswordPolicy.isAnyDefaultPassword("user123"));
+        assertFalse(DefaultPasswordPolicy.isAnyDefaultPassword("StrongPass!2026"));
+        assertFalse(DefaultPasswordPolicy.isAnyDefaultPassword(""));
+        assertFalse(DefaultPasswordPolicy.isAnyDefaultPassword(null));
+    }
 }

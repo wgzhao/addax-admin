@@ -207,6 +207,22 @@ class AuthControllerPasswordChangeTest
         );
         assertEquals(400, revertToDefault.code());
 
+        ChangePasswordResponse switchToOtherAccountDefault = controller.changePassword(
+            new ChangePasswordDTO("CustomPass1", "user123")
+        );
+        assertEquals(400, switchToOtherAccountDefault.code());
+
+        setCurrentUser("ops", "user");
+        Authentication opsAuth = new UsernamePasswordAuthenticationToken(
+            "ops", "CustomPass1", List.of(new SimpleGrantedAuthority("user"))
+        );
+        when(authenticationManager.authenticate(any())).thenReturn(opsAuth);
+
+        ChangePasswordResponse customUserToDefault = controller.changePassword(
+            new ChangePasswordDTO("CustomPass1", "admin123")
+        );
+        assertEquals(400, customUserToDefault.code());
+
         verify(userDetailsManager, never()).updateUser(any());
         verify(userAuthStateService, never()).markPasswordChanged(anyString());
         verify(userAuthStateService, never()).bumpAuthVersion(anyString());

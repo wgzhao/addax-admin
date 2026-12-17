@@ -12,6 +12,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -20,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -143,6 +146,61 @@ class JwtFilterPasswordChangeTest
 
         assertEquals(401, response.getStatus());
         verify(chain, never()).doFilter(any(), any());
+    }
+
+    @Test
+    void throttlesPasswordChangeDeniedAuditPerUserWithinWindow()
+        throws Exception
+    {
+        AtomicLong now = new AtomicLong(1_000_000L);
+        JwtFilter throttledFilter = new JwtFilter(
+            jwtService,
+            userAuthStateService,
+            auditRecorder,
+            60_000L,
+            now::get
+        );
+
+        stubValidToken("admin", 0);
+        when(userAuthStateService.load("admin")).thenReturn(
+            new UserAuthStateService.AuthState("admin", true, 0, "admin", true)
+        );
+        when(userAuthStateService.load("user")).thenReturn(
+            new UserAuthStateService.AuthState("user", true, 0, "user", true)
+        );
+
+        // Two rapid requests from admin within 60s -> both return 403, only one audit row.
+        for (int i = 0; i < 2; i++) {
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            throttledFilter.doFilter(buildRequest("GET", "/api/v1/tables"), resp, mock(FilterChain.class));
+            assertEquals(403, resp.getStatus());
+            now.addAndGet(5_000L);
+        }
+        verify(auditRecorder, times(1)).denied(
+            eq("PASSWORD_CHANGE_REQUIRED"), eq("SECURITY"), eq("WARNING"), eq("API"),
+            eq("admin"), any(), any()
+        );
+
+        // A different user in the same window still records their own audit row.
+        stubValidToken("user", 0);
+        MockHttpServletResponse userResp = new MockHttpServletResponse();
+        throttledFilter.doFilter(buildRequest("GET", "/api/v1/tables"), userResp, mock(FilterChain.class));
+        assertEquals(403, userResp.getStatus());
+        verify(auditRecorder, times(1)).denied(
+            eq("PASSWORD_CHANGE_REQUIRED"), eq("SECURITY"), eq("WARNING"), eq("API"),
+            eq("user"), any(), any()
+        );
+
+        // After the throttle window elapses, admin's next blocked call is audited again.
+        now.addAndGet(60_000L);
+        stubValidToken("admin", 0);
+        MockHttpServletResponse afterWindowResp = new MockHttpServletResponse();
+        throttledFilter.doFilter(buildRequest("GET", "/api/v1/tables"), afterWindowResp, mock(FilterChain.class));
+        assertEquals(403, afterWindowResp.getStatus());
+        verify(auditRecorder, times(2)).denied(
+            eq("PASSWORD_CHANGE_REQUIRED"), eq("SECURITY"), eq("WARNING"), eq("API"),
+            eq("admin"), any(), any()
+        );
     }
 
     private void stubValidToken(String username, int authVersion)
