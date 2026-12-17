@@ -109,8 +109,60 @@ public class JwtFilter
             new UsernamePasswordAuthenticationToken(username, null, authorities);
 
         authenticationToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+
+        // Block business API access until accounts flagged for password rotation finish updating
+        // their credentials, so callers cannot bypass the frontend guard with a valid JWT.
+        if (state.mustChangePassword() && !isAllowedDuringPasswordChange(request)) {
+            SecurityContextHolder.getContext().setAuthentication(authenticationToken);
+            try {
+                auditRecorder.denied("PASSWORD_CHANGE_REQUIRED", "SECURITY", "WARNING", "API",
+                    username, "Password change required before accessing business API",
+                    Map.of(
+                        "method", request.getMethod(),
+                        "path", request.getRequestURI()
+                    ));
+            }
+            finally {
+                SecurityContextHolder.clearContext();
+            }
+            writePasswordChangeRequired(response);
+            return;
+        }
+
         SecurityContextHolder.getContext().setAuthentication(authenticationToken);
         filterChain.doFilter(request, response);
+    }
+
+    static boolean isAllowedDuringPasswordChange(HttpServletRequest request)
+    {
+        String method = request.getMethod();
+        if ("OPTIONS".equalsIgnoreCase(method)) {
+            return true;
+        }
+        String path = normalizeRequestPath(request);
+        if ("GET".equalsIgnoreCase(method) && "/users/me".equals(path)) {
+            return true;
+        }
+        return "POST".equalsIgnoreCase(method)
+            && ("/auth/change-password".equals(path)
+                || "/auth/logout".equals(path)
+                || "/auth/login".equals(path));
+    }
+
+    private static String normalizeRequestPath(HttpServletRequest request)
+    {
+        String uri = request.getRequestURI();
+        if (uri == null || uri.isEmpty()) {
+            return "";
+        }
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            uri = uri.substring(contextPath.length());
+        }
+        while (uri.length() > 1 && uri.endsWith("/")) {
+            uri = uri.substring(0, uri.length() - 1);
+        }
+        return uri;
     }
 
     private void writeUnauthorized(HttpServletResponse response, String message)
@@ -119,5 +171,16 @@ public class JwtFilter
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write("{\"message\":\"" + message + "\"}");
+    }
+
+    private void writePasswordChangeRequired(HttpServletResponse response)
+        throws IOException
+    {
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write(
+            "{\"code\":403,\"errorCode\":\"PASSWORD_CHANGE_REQUIRED\"," +
+            "\"message\":\"首次登录必须修改默认密码，请先修改密码后再继续使用\"}"
+        );
     }
 }

@@ -1,5 +1,6 @@
 package com.wgzhao.addax.admin.service;
 
+import com.wgzhao.addax.admin.common.DefaultPasswordPolicy;
 import com.wgzhao.addax.admin.common.Roles;
 import com.wgzhao.addax.admin.dto.CreateUserDTO;
 import com.wgzhao.addax.admin.dto.CurrentUserDto;
@@ -40,7 +41,7 @@ public class UserAdminService
         Map<String, UserAdminDto> result = new java.util.LinkedHashMap<>();
         jdbcTemplate.query(
             "SELECT u.username, u.display_name, u.email, u.remark, u.enabled, " +
-            "u.created_at, u.last_login_at, u.password_changed_at, a.authority " +
+            "u.created_at, u.last_login_at, u.password_changed_at, u.must_change_password, a.authority " +
             "FROM users u LEFT JOIN authorities a ON u.username = a.username " +
             "ORDER BY u.username, a.authority",
             rs -> {
@@ -54,6 +55,7 @@ public class UserAdminService
                 LocalDateTime createdAt = toLocalDateTime(rs.getTimestamp("created_at"));
                 LocalDateTime lastLoginAt = toLocalDateTime(rs.getTimestamp("last_login_at"));
                 LocalDateTime passwordChangedAt = toLocalDateTime(rs.getTimestamp("password_changed_at"));
+                boolean mustChangePassword = rs.getBoolean("must_change_password");
 
                 UserAdminDto dto = result.computeIfAbsent(username,
                     k -> new UserAdminDto(
@@ -65,7 +67,8 @@ public class UserAdminService
                         new java.util.ArrayList<>(),
                         createdAt,
                         lastLoginAt,
-                        passwordChangedAt));
+                        passwordChangedAt,
+                        mustChangePassword));
                 if (authority != null && !authority.isBlank()) {
                     dto.authorities().add(authority);
                 }
@@ -91,7 +94,8 @@ public class UserAdminService
             userSourceGrantService.list(username),
             user.createdAt(),
             user.lastLoginAt(),
-            user.passwordChangedAt());
+            user.passwordChangedAt(),
+            user.mustChangePassword());
     }
 
     @Transactional
@@ -123,10 +127,11 @@ public class UserAdminService
         String email = blankToNull(dto.email());
         String remark = blankToNull(dto.remark());
         validateProfile(displayName, email, remark);
+        boolean mustChangePassword = DefaultPasswordPolicy.isDefaultPassword(username, password);
         jdbcTemplate.update(
-            "update users set display_name = ?, email = ?, remark = ?, password_changed_at = now() " +
-            "where username = ?",
-            displayName, email, remark, username);
+            "update users set display_name = ?, email = ?, remark = ?, password_changed_at = now(), " +
+            "must_change_password = ? where username = ?",
+            displayName, email, remark, mustChangePassword, username);
         // A negative cache entry from a token issued for an earlier same-named account must not
         // outlive the re-creation.
         userAuthStateService.invalidateAfterCommit(username);
@@ -183,6 +188,9 @@ public class UserAdminService
             displayName, email, remark, normalizedUsername);
         if (dto.password() != null && !dto.password().isBlank()) {
             userAuthStateService.markPasswordChanged(normalizedUsername);
+            if (DefaultPasswordPolicy.isDefaultPassword(normalizedUsername, dto.password())) {
+                userAuthStateService.markMustChangePassword(normalizedUsername, true);
+            }
         }
 
         // 显式覆盖权限，避免不同 JdbcUserDetailsManager 配置导致角色未更新
@@ -310,8 +318,8 @@ public class UserAdminService
             username
         );
         Map<String, Object> profile = jdbcTemplate.queryForMap(
-            "select display_name, email, remark, created_at, last_login_at, password_changed_at " +
-            "from users where username = ?",
+            "select display_name, email, remark, created_at, last_login_at, password_changed_at, " +
+            "must_change_password from users where username = ?",
             username);
 
         return new UserAdminDto(
@@ -323,7 +331,8 @@ public class UserAdminService
             authorities,
             toLocalDateTime(profile.get("created_at")),
             toLocalDateTime(profile.get("last_login_at")),
-            toLocalDateTime(profile.get("password_changed_at")));
+            toLocalDateTime(profile.get("password_changed_at")),
+            Boolean.TRUE.equals(profile.get("must_change_password")));
     }
 
     private String normalizeDisplayName(String value, String username)

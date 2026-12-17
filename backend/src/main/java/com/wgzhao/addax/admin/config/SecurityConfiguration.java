@@ -42,7 +42,7 @@ public class SecurityConfiguration
                 // 公开接口
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/auth/login").permitAll()
-                .requestMatchers(HttpMethod.POST, "/auth/change-password").authenticated()
+                .requestMatchers(HttpMethod.POST, "/auth/logout", "/auth/change-password").authenticated()
                 .requestMatchers("/addax/**").permitAll()
                 .requestMatchers("/log/job-report")
                 .permitAll()
