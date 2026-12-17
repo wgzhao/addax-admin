@@ -167,9 +167,45 @@
                   suffix="个"
                   :rules="[rules.required, rules.positiveNumber]"
                 />
-                <p class="field-help">集群总并发 = 该值 × 在线节点数；修改后需重启所有后端节点。</p>
+                <p class="field-help">每个节点的实际并发 = 该值 × 节点权重；修改后实时生效。</p>
               </div>
 
+              <div class="field">
+                <label class="field-label">节点权重</label>
+                <p class="field-help">
+                  按主机名覆盖并发权重（0–1），留空则沿用 <code>WEIGHT</code> 环境变量（默认
+                  1.0）。保存后实时生效，无需重启。
+                </p>
+                <div v-if="nodeWeightRows.length" class="node-weight-list">
+                  <div v-for="row in nodeWeightRows" :key="row.host" class="node-weight-row">
+                    <div class="node-weight-meta">
+                      <span class="node-weight-host">{{ row.host }}</span>
+                      <span class="node-weight-state">
+                        <template v-if="row.node && row.node.online">
+                          在线 · 当前权重 {{ row.node.weight }} · 并发
+                          {{ row.node.concurrentLimit }}
+                        </template>
+                        <template v-else-if="row.node">离线</template>
+                        <template v-else>未上报心跳</template>
+                      </span>
+                    </div>
+                    <v-text-field
+                      v-model.number="nodeWeightInputs[row.host]"
+                      type="number"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      placeholder="默认"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                      :aria-label="`${row.host} 节点权重`"
+                      :rules="[rules.unitInterval]"
+                    />
+                  </div>
+                </div>
+                <p v-else class="field-help">暂无在线节点，且尚未配置任何节点权重。</p>
+              </div>
             </div>
           </section>
         </div>
@@ -325,6 +361,7 @@
   import { onBeforeRouteLeave } from 'vue-router';
   import { notify } from '@/stores/notifier';
   import settingsService, { AddaxValidationResult } from '@/service/settings-service';
+  import { clusterService, type WorkerNode } from '@/service/cluster-service';
   import { SysItem } from '@/types/database';
 
   type TemplateKey = 'R2H' | 'R2R' | 'rR' | 'wH' | 'wR' | 'wD';
@@ -340,6 +377,8 @@
 
   const settings = ref<any>({});
   const originalSwitchTime = ref<string>('');
+  const clusterNodes = ref<WorkerNode[]>([]);
+  const nodeWeightInputs = ref<Record<string, number | string | null>>({});
 
   const templates = ref<Map<string, SysItem>>(new Map());
   const rRJobTemplate = ref<string>('');
@@ -405,8 +444,61 @@
     'ADDAX',
     'SWITCH_TIME',
     'CONCURRENT_LIMIT',
+    'NODE_WEIGHTS',
     'SCHEMA_REFRESH_TIMEOUT',
   ];
+
+  const parseNodeWeights = (raw: unknown): Record<string, number> => {
+    if (typeof raw !== 'string' || !raw.trim()) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const result: Record<string, number> = {};
+      for (const [host, value] of Object.entries(parsed)) {
+        if (typeof value === 'number' && Number.isFinite(value)) result[host] = value;
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  };
+
+  const serializeNodeWeights = () => {
+    const entries = Object.entries(nodeWeightInputs.value)
+      .filter(([, value]) => value !== '' && value !== null && value !== undefined)
+      .map(([host, value]) => [host, Number(value)] as const)
+      .filter(([, value]) => Number.isFinite(value))
+      .sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify(Object.fromEntries(entries));
+  };
+
+  const nodeWeightRows = computed(() => {
+    const hosts = new Map<string, WorkerNode | null>();
+    for (const host of Object.keys(nodeWeightInputs.value)) hosts.set(host, null);
+    for (const node of clusterNodes.value) {
+      if (!node.host) continue;
+      if (!hosts.has(node.host)) hosts.set(node.host, node);
+      else if (hosts.get(node.host) === null) hosts.set(node.host, node);
+    }
+    return [...hosts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([host, node]) => ({
+        host,
+        node,
+        online: !!node?.online,
+      }));
+  });
+
+  // Keep the canonical JSON string in sync with the per-host inputs so dirty tracking,
+  // save and discard all operate on the same stored shape.
+  watch(
+    nodeWeightInputs,
+    () => {
+      if (loading.value) return;
+      settings.value['NODE_WEIGHTS'] = serializeNodeWeights();
+    },
+    { deep: true }
+  );
 
   const snapshot = () =>
     JSON.stringify({
@@ -656,6 +748,11 @@
       const timeRegex = /^([0-1][0-9]|2[0-3]):[0-5][0-9]$/;
       return timeRegex.test(value) || '时间格式不正确，请使用 HH:mm 格式（如：16:30）';
     },
+    unitInterval: (value: any) => {
+      if (value === '' || value === null || value === undefined) return true;
+      const parsed = Number(value);
+      return (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) || '权重需在 0 到 1 之间';
+    },
   };
 
   const formatTemplate = () => {
@@ -827,6 +924,7 @@
 
       await settingsService.saveJobTemplates(payload);
 
+      settings.value['NODE_WEIGHTS'] = serializeNodeWeights();
       const result = await settingsService.saveSettings(settings.value);
       if (result) {
         notify('系统配置保存成功', 'success');
@@ -863,6 +961,7 @@
     for (const key of EDITABLE_SETTING_KEYS) {
       settings.value[key] = saved.settings[key];
     }
+    nodeWeightInputs.value = parseNodeWeights(saved.settings['NODE_WEIGHTS']);
     R2HJobTemplate.value = saved.templates[0];
     R2RJobTemplate.value = saved.templates[1];
     rRJobTemplate.value = saved.templates[2];
@@ -878,11 +977,15 @@
     loading.value = true;
     loadError.value = false;
     try {
-      const [loadedSettings, loadedTemplates] = await Promise.all([
+      const [loadedSettings, loadedTemplates, loadedCluster] = await Promise.all([
         settingsService.getSettings(),
         settingsService.getJobConfig(),
+        clusterService.getNodes().catch(() => null),
       ]);
       settings.value = loadedSettings;
+      clusterNodes.value = loadedCluster?.nodes ?? [];
+      nodeWeightInputs.value = parseNodeWeights(loadedSettings['NODE_WEIGHTS']);
+      settings.value['NODE_WEIGHTS'] = serializeNodeWeights();
       templates.value =
         loadedTemplates instanceof Map
           ? loadedTemplates
@@ -1150,6 +1253,43 @@
 
   .addax-check__item.is-fail .addax-check__label {
     color: rgb(var(--v-theme-error));
+  }
+
+  .node-weight-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .node-weight-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 128px;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--ds-border-default);
+    border-radius: var(--ds-radius-sm);
+    background: rgba(var(--v-theme-on-surface), 0.02);
+  }
+
+  .node-weight-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .node-weight-host {
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .node-weight-state {
+    color: var(--ds-text-3);
+    font-size: 12px;
+    line-height: 1.5;
   }
 
   .template-card .setting-head {
