@@ -1,5 +1,6 @@
 package com.wgzhao.addax.admin.cli;
 
+import com.wgzhao.addax.admin.common.DefaultPasswordPolicy;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
@@ -445,13 +446,15 @@ public final class PasswordResetCli
             }
 
             String encoded = encoder.encode(rawPassword);
+            boolean mustChangePassword = DefaultPasswordPolicy.isDefaultPassword(username, rawPassword);
             try (PreparedStatement update = conn.prepareStatement(
                 "UPDATE users " +
                 "SET password = ?, enabled = true, auth_version = auth_version + 1, " +
-                "password_changed_at = CURRENT_TIMESTAMP " +
+                "password_changed_at = CURRENT_TIMESTAMP, must_change_password = ? " +
                 "WHERE username = ?")) {
                 update.setString(1, encoded);
-                update.setString(2, username);
+                update.setBoolean(2, mustChangePassword);
+                update.setString(3, username);
                 update.executeUpdate();
             }
 

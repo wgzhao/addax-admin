@@ -26,7 +26,22 @@ vi.mock('axios', async importOriginal => {
   };
 });
 
-vi.mock('@/router', () => ({ default: { push: vi.fn() } }));
+const { routerState } = vi.hoisted(() => ({
+  routerState: {
+    currentRoute: {
+      value: { path: '/', fullPath: '/' },
+    },
+  },
+}));
+
+vi.mock('@/router', () => ({
+  default: {
+    push: vi.fn(),
+    get currentRoute() {
+      return routerState.currentRoute;
+    },
+  },
+}));
 
 // Module-level imports: requests.ts instantiates its own pinia at import time.
 import Requests from '@/utils/requests';
@@ -51,6 +66,7 @@ describe('requests interceptors', () => {
     vi.clearAllMocks();
     authStore.logout();
     notices.value = [];
+    routerState.currentRoute.value = { path: '/', fullPath: '/' };
   });
 
   describe('request interceptor', () => {
@@ -81,6 +97,77 @@ describe('requests interceptors', () => {
       expect(notices.value[0].text).toBe('登录已过期，请重新登录');
       expect(notices.value[0].color).toBe('warning');
       expect(pushMock).toHaveBeenCalledWith('/login');
+    });
+
+    it('marks mustChangePassword and redirects without logging out on PASSWORD_CHANGE_REQUIRED', async () => {
+      authStore.setToken('initial-token');
+      routerState.currentRoute.value = { path: '/table', fullPath: '/table?q=orders&page=2' };
+      const promise = responseErrorHandler({
+        response: {
+          status: 403,
+          data: {
+            code: 403,
+            errorCode: 'PASSWORD_CHANGE_REQUIRED',
+            message: '首次登录必须修改默认密码，请先修改密码后再继续使用',
+          },
+          statusText: 'Forbidden',
+        },
+      });
+
+      await expect(promise).rejects.toThrow('首次登录必须修改默认密码');
+      await flushPromises();
+
+      expect(authStore.token).toBe('initial-token');
+      expect(authStore.mustChangePassword).toBe(true);
+      expect(notices.value).toHaveLength(1);
+      expect(notices.value[0].color).toBe('warning');
+      expect(pushMock).toHaveBeenCalledWith({
+        path: '/force-change-password',
+        query: { redirect: '/table?q=orders&page=2' },
+      });
+    });
+
+    it('redirects to plain /force-change-password from root and avoids redundant push on auth pages', async () => {
+      authStore.setToken('initial-token');
+      routerState.currentRoute.value = { path: '/', fullPath: '/' };
+      const rootPromise = responseErrorHandler({
+        response: {
+          status: 403,
+          data: { code: 403, errorCode: 'PASSWORD_CHANGE_REQUIRED', message: '请先修改密码' },
+          statusText: 'Forbidden',
+        },
+      });
+      await expect(rootPromise).rejects.toThrow('请先修改密码');
+      await flushPromises();
+      expect(pushMock).toHaveBeenCalledWith('/force-change-password');
+
+      pushMock.mockClear();
+      routerState.currentRoute.value = {
+        path: '/force-change-password',
+        fullPath: '/force-change-password',
+      };
+      const alreadyOnPage = responseErrorHandler({
+        response: {
+          status: 403,
+          data: { code: 403, errorCode: 'PASSWORD_CHANGE_REQUIRED', message: '请先修改密码' },
+          statusText: 'Forbidden',
+        },
+      });
+      await expect(alreadyOnPage).rejects.toThrow('请先修改密码');
+      await flushPromises();
+      expect(pushMock).not.toHaveBeenCalled();
+
+      routerState.currentRoute.value = { path: '/login', fullPath: '/login' };
+      const onLogin = responseErrorHandler({
+        response: {
+          status: 403,
+          data: { code: 403, errorCode: 'PASSWORD_CHANGE_REQUIRED', message: '请先修改密码' },
+          statusText: 'Forbidden',
+        },
+      });
+      await expect(onLogin).rejects.toThrow('请先修改密码');
+      await flushPromises();
+      expect(pushMock).not.toHaveBeenCalled();
     });
 
     it('uses a string response body as the error message', async () => {

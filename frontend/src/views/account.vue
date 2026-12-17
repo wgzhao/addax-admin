@@ -224,7 +224,7 @@
                   autocomplete="new-password"
                   variant="outlined"
                   density="compact"
-                  :rules="[requiredRule, minLengthRule]"
+                  :rules="[requiredRule, minLengthRule, diffFromCurrentRule]"
                   data-testid="account-new-password"
                 >
                   <template #append-inner>
@@ -472,6 +472,8 @@
 
   const requiredRule = (value: string) => !!value || '此字段为必填项';
   const minLengthRule = (value: string) => (value || '').length >= 6 || '密码长度至少为6个字符';
+  const diffFromCurrentRule = (value: string) =>
+    !currentPassword.value || value !== currentPassword.value || '新密码不能与当前密码相同';
   const matchRule = (value: string) => value === newPassword.value || '两次密码输入不一致';
 
   const openPasswordForm = () => {

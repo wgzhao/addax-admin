@@ -1,6 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAuthStore } from '@/stores/auth';
+
+const meMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/service/user-service', () => ({
+  default: {
+    me: meMock,
+  },
+}));
 
 // Build a minimal JWT-shaped token with the given exp (seconds since epoch)
 const makeJwt = (exp: number) => {
@@ -66,6 +74,74 @@ describe('auth store', () => {
       const store = useAuthStore();
       store.setToken('opaque-token');
       expect(store.isTokenExpired()).toBe(false);
+    });
+  });
+
+  describe('mustChangePassword', () => {
+    it('loads mustChangePassword from /users/me and resets on logout', async () => {
+      meMock.mockResolvedValueOnce({
+        username: 'admin',
+        displayName: 'Admin',
+        enabled: true,
+        authorities: ['admin'],
+        grants: [],
+        mustChangePassword: true,
+      });
+      const store = useAuthStore();
+      store.setToken('tok-default');
+      await store.loadCurrentUser();
+
+      expect(store.mustChangePassword).toBe(true);
+      expect(store.role).toBe('admin');
+
+      store.logout();
+      expect(store.mustChangePassword).toBe(false);
+    });
+
+    it('clears mustChangePassword once /users/me reports password rotation completed', async () => {
+      meMock.mockResolvedValueOnce({
+        username: 'admin',
+        displayName: 'Admin',
+        enabled: true,
+        authorities: ['admin'],
+        grants: [],
+        mustChangePassword: false,
+      });
+      const store = useAuthStore();
+      store.setToken('tok-rotated');
+      store.setMustChangePassword(true);
+      await store.loadCurrentUser();
+
+      expect(store.mustChangePassword).toBe(false);
+    });
+
+    it('updates token and clears mustChangePassword without resetting loaded user state on completePasswordRotation', async () => {
+      meMock.mockClear();
+      meMock.mockResolvedValueOnce({
+        username: 'admin',
+        displayName: 'Administrator',
+        enabled: true,
+        authorities: ['admin'],
+        grants: [{ sourceId: 7, sourceName: 'Core', accessLevel: 'OPERATE' }],
+        mustChangePassword: true,
+      });
+
+      const store = useAuthStore();
+      store.setToken('tok-before');
+      await store.loadCurrentUser();
+      expect(store.mustChangePassword).toBe(true);
+      expect(store.roleLoaded).toBe(true);
+
+      store.completePasswordRotation('tok-after');
+
+      expect(store.token).toBe('tok-after');
+      expect(localStorage.getItem('authToken')).toBe('tok-after');
+      expect(store.mustChangePassword).toBe(false);
+      expect(store.role).toBe('admin');
+      expect(store.displayName).toBe('Administrator');
+      expect(store.grants).toEqual({ 7: 'OPERATE' });
+      expect(store.roleLoaded).toBe(true);
+      expect(meMock).toHaveBeenCalledTimes(1);
     });
   });
 });

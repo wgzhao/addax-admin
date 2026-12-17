@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router';
 import { routes as autoRoutes } from 'vue-router/auto-routes';
 import { useAuthStore } from '@/stores/auth';
 import { APP_NAME, APP_SUBTITLE } from '@/config/branding';
+import { evaluateAuthGuard } from '@/router/auth-guard';
 
 // The generated routes from unplugin-vue-router carry their own vue-router type
 // instances. Cast to the workspace's RouteRecordRaw to avoid cross-package
@@ -10,8 +11,12 @@ const routes = autoRoutes as unknown as RouteRecordRaw[];
 
 // 为特定路由添加 meta 信息
 routes.forEach(route => {
-  // 如果是登录页面，设置单独的布局
-  if (route.path === '/login') {
+  // 登录页与强制改密页使用独立无导航栏布局，避免未改密前触发业务导航或通知请求
+  if (
+    route.path === '/login' ||
+    route.path === '/force-change-password' ||
+    route.meta?.layout === 'login'
+  ) {
     route.meta = { ...route.meta, layout: 'login' };
   } else {
     // 其他页面使用默认布局
@@ -30,6 +35,13 @@ routes.push({
   name: 'Login',
   component: () => import('@/views/login.vue'),
   meta: { layout: 'login', navHidden: true },
+});
+
+routes.push({
+  path: '/force-change-password',
+  name: 'ForceChangePassword',
+  component: () => import('@/views/force-change-password.vue'),
+  meta: { layout: 'login', requiresAuth: true, navHidden: true, title: '修改初始密码' },
 });
 
 routes.push({
@@ -65,41 +77,7 @@ const router = createRouter({
 });
 
 // Vue Router 5 deprecates the next() callback in guards; return the outcome instead.
-router.beforeEach(async to => {
-  // 如果访问登录页面，直接放行
-  if (to.path === '/login') {
-    return true;
-  }
-
-  // 显式声明为公开的页面才允许免登录访问
-  if (to.meta.requiresAuth === false) {
-    return true;
-  }
-
-  const authStore = useAuthStore();
-
-  if (!authStore.token) {
-    return { path: '/login', query: { redirect: to.fullPath } };
-  }
-
-  // 可选：检查 JWT token 是否过期（客户端预检查）
-  if (authStore.isTokenExpired && authStore.isTokenExpired()) {
-    authStore.logout();
-    return { path: '/login', query: { redirect: to.fullPath } };
-  }
-
-  // The role lives on the server. Wait for it before deciding whether the route is visible; the
-  // default is guest, so a slow response can never expose an admin page.
-  if (!authStore.roleLoaded) {
-    await authStore.loadCurrentUser();
-  }
-  const requiredRoles = Array.isArray(to.meta.roles) ? (to.meta.roles as string[]) : null;
-  if (requiredRoles && !requiredRoles.includes(authStore.role)) {
-    return { path: '/forbidden' };
-  }
-
-  return true;
-});
+router.beforeEach(to => evaluateAuthGuard(to, useAuthStore()));
 
 router.afterEach(to => {
   const title = typeof to.meta.title === 'string' ? to.meta.title.trim() : '';
