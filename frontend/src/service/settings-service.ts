@@ -11,7 +11,6 @@ export interface SystemConfig {
   ADDAX: string;
   SWITCH_TIME: string;
   CONCURRENT_LIMIT: number; // 后端返回字符串格式
-  QUEUE_SIZE: number; // 后端返回字符串格式
 }
 
 export interface AddaxCheckItem {
