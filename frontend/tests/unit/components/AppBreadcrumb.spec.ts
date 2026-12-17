@@ -16,4 +16,17 @@ describe('AppBreadcrumb', () => {
     expect(wrapper.text()).toContain('首页');
     expect(wrapper.text()).toContain('采集表');
   });
+
+  it('falls back to empty breadcrumbs when route meta is absent', () => {
+    const wrapper = mountWithVuetify(AppBreadcrumb, {
+      global: {
+        mocks: {
+          $route: {
+            matched: [],
+          },
+        },
+      },
+    });
+    expect(wrapper.text()).toBe('');
+  });
 });
