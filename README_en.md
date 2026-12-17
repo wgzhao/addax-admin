@@ -150,7 +150,7 @@ Prerequisites: Docker 20.10+, Docker Compose 2.0+, and a reachable Addax install
 ```bash
 # 1. Create a deployment directory and download the deployment files
 mkdir addax-admin && cd addax-admin
-RELEASE_TAG=v4.7.0   # replace with the latest release tag
+RELEASE_TAG=v4.10.2  # replace with the latest release tag
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/docker-compose.yml"
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/.env.example"
 cp .env.example .env
@@ -171,7 +171,7 @@ For hosts that already have Java 21, PostgreSQL, Redis and Nginx but no build to
 
 ```bash
 # 1. Download the bundle from GitHub Releases and verify it (VERSION without the leading v)
-VERSION=4.7.0
+VERSION=4.10.2
 wget "https://github.com/wgzhao/addax-admin/releases/download/v${VERSION}/addax-admin-${VERSION}-host.tar.gz"
 wget "https://github.com/wgzhao/addax-admin/releases/download/v${VERSION}/addax-admin-${VERSION}-host.tar.gz.sha256"
 sha256sum -c "addax-admin-${VERSION}-host.tar.gz.sha256"

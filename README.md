@@ -150,7 +150,7 @@ Addax Admin 只负责管理与调度，不执行实际采集，三种部署模�
 ```bash
 # 1. 创建部署目录并下载部署文件
 mkdir addax-admin && cd addax-admin
-RELEASE_TAG=v4.7.0   # 替换为最新 Release 标签
+RELEASE_TAG=v4.10.2  # 替换为最新 Release 标签
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/docker-compose.yml"
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/.env.example"
 cp .env.example .env
@@ -171,7 +171,7 @@ docker compose -f docker-compose.yml up -d
 
 ```bash
 # 1. 从 GitHub Releases 下载发行包并校验（VERSION 换成实际版本，不带 v）
-VERSION=4.7.0
+VERSION=4.10.2
 wget "https://github.com/wgzhao/addax-admin/releases/download/v${VERSION}/addax-admin-${VERSION}-host.tar.gz"
 wget "https://github.com/wgzhao/addax-admin/releases/download/v${VERSION}/addax-admin-${VERSION}-host.tar.gz.sha256"
 sha256sum -c "addax-admin-${VERSION}-host.tar.gz.sha256"
