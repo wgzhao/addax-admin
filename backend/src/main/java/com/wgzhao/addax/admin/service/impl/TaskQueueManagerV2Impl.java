@@ -89,7 +89,6 @@ public class TaskQueueManagerV2Impl
     private final Deque<DeferredEnqueue> deferredEnqueues = new ConcurrentLinkedDeque<>();
 
     private int concurrentLimit;
-    private int enqueueCapacity;
     private volatile boolean running = false;
     private String instanceId;
     private double concurrencyWeight = 1.0;
@@ -107,7 +106,6 @@ public class TaskQueueManagerV2Impl
         int originalConcurrentLimit = configService.getConcurrentLimit();
         this.concurrencyWeight = configService.getNodeConcurrencyWeight();
         this.concurrentLimit = Math.max(1, (int) Math.floor(originalConcurrentLimit * this.concurrencyWeight));
-        this.enqueueCapacity = configService.getQueueSize();
         this.instanceId = electionService.getInstanceId();
 
         // Bind live counters into heartbeat service so it can report accurate state
@@ -147,8 +145,8 @@ public class TaskQueueManagerV2Impl
         running = true;
         submitScheduledTasks();
 
-        log.info("Task queue manager started (master-worker mode). originalConcurrentLimit={} weight={} effectiveConcurrentLimit={} enqueueCapacity={} instanceId={}",
-            originalConcurrentLimit, concurrencyWeight, concurrentLimit, enqueueCapacity, instanceId);
+        log.info("Task queue manager started (master-worker mode). originalConcurrentLimit={} weight={} effectiveConcurrentLimit={} instanceId={}",
+            originalConcurrentLimit, concurrencyWeight, concurrentLimit, instanceId);
     }
 
     private boolean subscribeToAssignmentChannel()
@@ -299,30 +297,22 @@ public class TaskQueueManagerV2Impl
     // ---- TaskQueueManager interface ----
 
     /**
-     * scanAndEnqueueEtlTasks: persists runnable tables into DB queue (DB-side, idempotent).
-     * Only one node needs to do this, but it's safe if all do (unique constraint prevents duplicates).
+     * scanAndEnqueueEtlTasks: persists all runnable tables into the DB queue (DB-side, idempotent).
+     * The pending count is not capped: dispatch capacity is enforced by worker slots and per-source
+     * concurrency limits, and the unique constraint deduplicates active rows.
+     * Only one node needs to do this, but it's safe if all do.
      */
     @Override
     public void scanAndEnqueueEtlTasks()
     {
         try {
-            long pending = jobQueueService.countPending();
-            if (pending >= enqueueCapacity) {
-                log.warn("Queue capacity reached: {}/{}, skipping enqueue", pending, enqueueCapacity);
-                return;
-            }
             List<EtlTable> tasks = tableService.getRunnableTasks();
             if (tasks.isEmpty()) {
                 return;
             }
-            int room = (int) Math.max(0, enqueueCapacity - pending);
             int enqueued = 0;
             int skipped = 0;
             for (EtlTable t : tasks) {
-                if (enqueued >= room) {
-                    skipped++;
-                    continue;
-                }
                 try {
                     int added = jobQueueService.enqueue(t, businessDateOf(t), 100);
                     if (added > 0) {

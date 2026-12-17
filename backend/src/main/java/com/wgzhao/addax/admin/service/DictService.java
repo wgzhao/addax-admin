@@ -273,17 +273,6 @@ public class DictService
         return res == null ? 20 : res;
     }
 
-    /**
-     * 获取队列大小参数
-     *
-     * @return 队列大小
-     */
-    public int getQueueSize()
-    {
-        Integer res = getItemValue(1000, "QUEUE_SIZE", Integer.class);
-        return res == null ? 100 : res;
-    }
-
     public String getRdbms2HdfsJobTemplate()
     {
         String res = getItemValue(5000, "R2H", String.class);
