@@ -215,9 +215,7 @@
         return;
       }
       if (res.token) {
-        authStore.setToken(res.token);
-        authStore.setMustChangePassword(false);
-        await authStore.loadCurrentUser();
+        authStore.completePasswordRotation(res.token, Boolean(res.mustChangePassword));
         notify('密码修改成功，正在进入系统', 'success');
         await router.replace(resolveSafeRedirect(route.query.redirect));
       } else {

@@ -29,6 +29,14 @@ export const useAuthStore = defineStore('auth', {
     setMustChangePassword(required: boolean) {
       this.mustChangePassword = required;
     },
+    completePasswordRotation(token: string, mustChangePassword = false) {
+      this.token = token;
+      this.mustChangePassword = mustChangePassword;
+      localStorage.setItem('authToken', token);
+      // Preserve role/displayName/grants/roleLoaded when already loaded so entering the app after
+      // password rotation does not immediately fire /users/me at a peer node whose auth_version
+      // cache may still be processing Redis pub/sub invalidation.
+    },
     setDisplayName(displayName: string) {
       this.displayName = displayName;
     },

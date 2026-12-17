@@ -114,5 +114,34 @@ describe('auth store', () => {
 
       expect(store.mustChangePassword).toBe(false);
     });
+
+    it('updates token and clears mustChangePassword without resetting loaded user state on completePasswordRotation', async () => {
+      meMock.mockClear();
+      meMock.mockResolvedValueOnce({
+        username: 'admin',
+        displayName: 'Administrator',
+        enabled: true,
+        authorities: ['admin'],
+        grants: [{ sourceId: 7, sourceName: 'Core', accessLevel: 'OPERATE' }],
+        mustChangePassword: true,
+      });
+
+      const store = useAuthStore();
+      store.setToken('tok-before');
+      await store.loadCurrentUser();
+      expect(store.mustChangePassword).toBe(true);
+      expect(store.roleLoaded).toBe(true);
+
+      store.completePasswordRotation('tok-after');
+
+      expect(store.token).toBe('tok-after');
+      expect(localStorage.getItem('authToken')).toBe('tok-after');
+      expect(store.mustChangePassword).toBe(false);
+      expect(store.role).toBe('admin');
+      expect(store.displayName).toBe('Administrator');
+      expect(store.grants).toEqual({ 7: 'OPERATE' });
+      expect(store.roleLoaded).toBe(true);
+      expect(meMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

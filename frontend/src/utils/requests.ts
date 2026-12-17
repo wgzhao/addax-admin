@@ -8,6 +8,7 @@ import axios, {
 } from 'axios';
 import { notify } from '@/stores/notifier';
 import { useAuthStore } from '@/stores/auth';
+import { resolveSafeRedirect } from '@/utils/auth-redirect';
 import pinia from '@/plugins/pinia';
 import { getActivePinia, setActivePinia } from 'pinia';
 
@@ -112,8 +113,13 @@ class Requests {
             notify(promptMessage, 'warning');
             import('@/router').then(routerModule => {
               const current = routerModule.default.currentRoute?.value;
-              if (current?.path !== '/force-change-password') {
-                routerModule.default.push('/force-change-password');
+              if (current?.path !== '/force-change-password' && current?.path !== '/login') {
+                const redirect = resolveSafeRedirect(current?.fullPath);
+                routerModule.default.push(
+                  redirect !== '/'
+                    ? { path: '/force-change-password', query: { redirect } }
+                    : '/force-change-password'
+                );
               }
             });
             return Promise.reject(new Error(promptMessage));
