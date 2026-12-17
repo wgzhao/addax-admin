@@ -11,6 +11,7 @@ export interface SystemConfig {
   ADDAX: string;
   SWITCH_TIME: string;
   CONCURRENT_LIMIT: number; // 后端返回字符串格式
+  NODE_WEIGHTS?: string;
 }
 
 export interface AddaxCheckItem {

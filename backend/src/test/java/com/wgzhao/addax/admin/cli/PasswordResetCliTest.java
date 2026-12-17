@@ -262,7 +262,8 @@ class PasswordResetCliTest
 
         ArgumentCaptor<String> hashCaptor = ArgumentCaptor.forClass(String.class);
         verify(updateStmt).setString(org.mockito.ArgumentMatchers.eq(1), hashCaptor.capture());
-        verify(updateStmt).setString(2, "admin");
+        verify(updateStmt).setBoolean(2, false);
+        verify(updateStmt).setString(3, "admin");
         assertTrue(encoder.matches("NewSecret123", hashCaptor.getValue()));
         verify(updateStmt).executeUpdate();
         verify(conn).commit();

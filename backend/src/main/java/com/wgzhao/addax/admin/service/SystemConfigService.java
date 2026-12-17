@@ -1,6 +1,8 @@
 package com.wgzhao.addax.admin.service;
 
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
+import com.wgzhao.addax.admin.redis.WorkerHeartbeatService;
 import jakarta.annotation.PostConstruct;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -96,6 +98,7 @@ public class SystemConfigService
         tmp.put("CUR_DATETIME", LocalDateTime.now().format(DATE_TIME_FMT));
         tmp.put("SWITCH_TIME", dictService.getSwitchTime());
         tmp.put("CONCURRENT_LIMIT", dictService.getConcurrentLimit());
+        tmp.put("NODE_WEIGHTS", dictService.getNodeWeightsJson());
         tmp.put("ADDAX_HOME", dictService.getAddaxHome());
         tmp.put("SCHEMA_REFRESH_TIMEOUT", dictService.getSchemaRefreshTimeout());
         tmp.put("RDBMS_READER_TEMPLATE", dictService.getRdbmsReaderTemplate());
@@ -170,40 +173,66 @@ public class SystemConfigService
     }
 
     /**
-     * Node-level concurrency weight factor in range [0.0, 1.0].
-     * Default is 1.0 when not configured.
+     * Node-level concurrency weight factor in range [0.0, 1.0] for this node's host name.
+     * The per-host map in system settings wins; the WEIGHT env / node.concurrency.weight
+     * property remains as the fallback for hosts without an entry, defaulting to 1.0.
      */
     public double getNodeConcurrencyWeight()
     {
+        return getNodeConcurrencyWeight(WorkerHeartbeatService.localHostName());
+    }
+
+    public double getNodeConcurrencyWeight(String host)
+    {
+        Double configured = getNodeWeights().get(host);
+        if (configured != null) {
+            return clampWeight(configured, 1.0);
+        }
         try {
-            String s = redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "NODE_CONCURRENCY_WEIGHT");
-            if (s != null) {
-                double v = Double.parseDouble(s);
-                if (Double.isFinite(v)) {
-                    if (v < 0.0) return 0.2;
-                    return Math.min(v, 1.0);
-                }
+            String fallback = env.getProperty("node.concurrency.weight");
+            if (fallback != null) {
+                return clampWeight(Double.parseDouble(fallback), 1.0);
             }
         }
         catch (Exception e) {
-            log.warn("Failed to read NODE_CONCURRENCY_WEIGHT from redis: {}", e.getMessage());
+            log.warn("Failed to read node.concurrency.weight fallback: {}", e.getMessage());
         }
-        // try application.properties / environment variable
-        try {
-            String s2 = env.getProperty("node.concurrency.weight");
-            if (s2 != null) {
-                double v2 = Double.parseDouble(s2);
-                if (Double.isFinite(v2)) {
-                    if (v2 < 0.0) return 0.0;
-                    return Math.min(v2, 1.0);
-                }
-            }
-        }
-        catch (Exception e) {
-            // ignore
-        }
-        // fallback default
         return 1.0;
+    }
+
+    private Map<String, Double> getNodeWeights()
+    {
+        String raw = null;
+        try {
+            raw = redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + DictService.NODE_WEIGHTS_KEY);
+        }
+        catch (Exception e) {
+            log.warn("Failed to read NODE_WEIGHTS from redis: {}", e.getMessage());
+        }
+        // Redis keys may be missing right after an upgrade from a build that predates this item;
+        // reading the dict row keeps the configured weights effective without waiting for a reload.
+        if (raw == null || raw.isBlank()) {
+            raw = dictService.getNodeWeightsJson();
+        }
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Double> parsed = objectMapper.readValue(raw, new TypeReference<Map<String, Double>>() {});
+            return parsed == null ? Map.of() : parsed;
+        }
+        catch (Exception e) {
+            log.warn("Failed to parse NODE_WEIGHTS from config: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private static double clampWeight(double value, double fallback)
+    {
+        if (!Double.isFinite(value)) {
+            return fallback;
+        }
+        return Math.max(0.0, Math.min(1.0, value));
     }
 
     /**

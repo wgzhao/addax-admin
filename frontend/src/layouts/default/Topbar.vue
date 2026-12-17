@@ -96,6 +96,7 @@
   import { useDisplay } from 'vuetify';
   import { useRoute } from 'vue-router';
   import { useAuthStore } from '@/stores/auth';
+  import { authService } from '@/service/auth-service';
   import { useAppTheme } from '@/composables/useAppTheme';
   import { useRouter } from 'vue-router';
   import { buildNavMenu } from '@/config/navigation';
@@ -143,9 +144,15 @@
   };
 
   // Logout function
-  const logout = () => {
-    authStore.logout(); // Assuming authStore has a logout method
-    router.replace('/login');
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } catch {
+      // Clear local credentials even if the audit logout call fails.
+    } finally {
+      authStore.logout();
+      router.replace('/login');
+    }
   };
 
   const goLogin = () => {

@@ -129,12 +129,12 @@ export REDIS_PASSWORD=''
 export REDIS_DB=0
 
 export LOG_DIR=/opt/app/addax-admin/logs
-export WEIGHT=1.0
+# export WEIGHT=1.0  # 可选回退值；优先使用系统配置中的节点权重
 export JWT_SECRET='替换为随机密钥'
 ```
 
 - `JWT_SECRET` 在生产环境必须使用独立随机值；修改后所有旧令牌失效。
-- `WEIGHT` 是节点并发权重，单节点通常保持 `1.0`。
+- 节点并发权重在「系统配置 → 执行并发 → 节点权重」中按主机名维护，保存后实时生效；`WEIGHT` 只是未登记主机的回退值，默认 `1.0`。
 - `JAVA_HOME` 必须写在 `env.sh` 里：`sudo` 和 systemd 都不会继承你终端里 `export` 的变量。
 - `config/application.properties` 可以保留默认值，环境变量会覆盖其中的数据库和 Redis 配置。
 - Addax 程序目录不在 `env.sh` 中配置，而是登录后进入「系统配置」设置。

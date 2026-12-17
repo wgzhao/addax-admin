@@ -19,6 +19,7 @@ public record CurrentUserDto(
     List<SourceGrantDto> grants,
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime createdAt,
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime lastLoginAt,
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime passwordChangedAt)
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime passwordChangedAt,
+    boolean mustChangePassword)
 {
 }

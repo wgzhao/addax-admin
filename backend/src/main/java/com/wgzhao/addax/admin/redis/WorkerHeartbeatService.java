@@ -65,10 +65,16 @@ public class WorkerHeartbeatService
                      AtomicInteger runningTaskCount,
                      ConcurrentHashMap<Integer, AtomicInteger> sourceRunningTaskCount)
     {
-        this.concurrentLimit = concurrentLimit;
-        this.weight = weight;
+        updateCapacity(concurrentLimit, weight);
         this.runningTaskCount = runningTaskCount;
         this.sourceRunningTaskCount = sourceRunningTaskCount;
+    }
+
+    /** Update the advertised slot limit and weight after a system config change. */
+    public void updateCapacity(int concurrentLimit, double weight)
+    {
+        this.concurrentLimit = concurrentLimit;
+        this.weight = weight;
     }
 
     /** Publish current heartbeat to Redis. Called every 15s by TaskQueueManagerV2Impl scheduler. */
@@ -163,7 +169,7 @@ public class WorkerHeartbeatService
 
         return new WorkerInfo(
             electionService.getInstanceId(),
-            resolveHost(),
+            localHostName(),
             slots,
             running,
             concurrentLimit,
@@ -174,7 +180,11 @@ public class WorkerHeartbeatService
         );
     }
 
-    private static String resolveHost()
+    /**
+     * Stable per-host identity used for the concurrency weight map. instanceId embeds the pid
+     * and changes on restart, while the host name survives restarts and matches the cluster page.
+     */
+    public static String localHostName()
     {
         try {
             return java.net.InetAddress.getLocalHost().getHostName();

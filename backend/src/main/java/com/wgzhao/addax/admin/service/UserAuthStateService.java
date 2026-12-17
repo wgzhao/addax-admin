@@ -39,8 +39,17 @@ public class UserAuthStateService
 
     private final ConcurrentHashMap<String, CachedState> cache = new ConcurrentHashMap<>();
 
-    public record AuthState(String username, boolean enabled, int authVersion, String role)
+    public record AuthState(
+        String username,
+        boolean enabled,
+        int authVersion,
+        String role,
+        boolean mustChangePassword)
     {
+        public AuthState(String username, boolean enabled, int authVersion, String role)
+        {
+            this(username, enabled, authVersion, role, false);
+        }
     }
 
     public AuthState load(String username)
@@ -55,24 +64,40 @@ public class UserAuthStateService
         return loaded;
     }
 
+    /**
+     * Reads account state directly from the database without populating the local cache.
+     * Used inside write transactions (such as password rotation) so uncommitted changes are
+     * visible to the acting call without risking stale cache entries if the transaction rolls back.
+     */
+    public AuthState loadFresh(String username)
+    {
+        return query(username);
+    }
+
     private AuthState query(String username)
     {
         List<AuthState> rows = jdbcTemplate.query(
-            "select u.username, u.enabled, u.auth_version, a.authority " +
+            "select u.username, u.enabled, u.auth_version, u.must_change_password, a.authority " +
             "from users u left join authorities a on u.username = a.username " +
             "where u.username = ? order by a.authority",
             (rs, rowNum) -> new AuthState(
                 rs.getString("username"),
                 rs.getBoolean("enabled"),
                 rs.getInt("auth_version"),
-                Roles.normalize(rs.getString("authority"))),
+                Roles.normalize(rs.getString("authority")),
+                rs.getBoolean("must_change_password")),
             username);
         if (rows.isEmpty()) {
             return null;
         }
         AuthState first = rows.get(0);
         String role = Roles.highest(rows.stream().map(AuthState::role).toList());
-        return new AuthState(first.username(), first.enabled(), first.authVersion(), role);
+        return new AuthState(
+            first.username(),
+            first.enabled(),
+            first.authVersion(),
+            role,
+            first.mustChangePassword());
     }
 
     public void bumpAuthVersion(String username)
@@ -93,8 +118,17 @@ public class UserAuthStateService
     public void markPasswordChanged(String username)
     {
         jdbcTemplate.update(
-            "update users set password_changed_at = now() where username = ?",
+            "update users set password_changed_at = now(), must_change_password = false where username = ?",
             username);
+        invalidateAfterCommit(username);
+    }
+
+    public void markMustChangePassword(String username, boolean required)
+    {
+        jdbcTemplate.update(
+            "update users set must_change_password = ? where username = ?",
+            required, username);
+        invalidateAfterCommit(username);
     }
 
     /**
