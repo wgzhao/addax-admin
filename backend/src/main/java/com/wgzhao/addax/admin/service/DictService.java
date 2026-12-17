@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
@@ -176,6 +177,7 @@ public class DictService
     private static final long HIVE_TYPE_MAPPING_TTL_MS = 60_000;
     private static final String REDIS_CONFIG_CHANNEL = "system:config:reload";
     private static final int HIVE_TYPE_MAPPING_DICT_CODE = 2011;
+    public static final String NODE_WEIGHTS_KEY = "NODE_WEIGHTS";
 
     private final SysItemRepo sysItemRepo;
     private final ObjectMapper objectMapper;
@@ -520,14 +522,75 @@ public class DictService
 
     public void saveSysConfig(Map<String, Object> payload)
     {
+        // Validate before mutating so a rejected payload cannot partially update other items.
+        String normalizedNodeWeights = null;
+        if (payload.containsKey(NODE_WEIGHTS_KEY)) {
+            Object raw = payload.get(NODE_WEIGHTS_KEY);
+            normalizedNodeWeights = normalizeNodeWeights(raw == null ? null : raw.toString());
+        }
         for (Map.Entry<String, Object> entry : payload.entrySet()) {
+            String newValue;
+            if (NODE_WEIGHTS_KEY.equals(entry.getKey())) {
+                newValue = normalizedNodeWeights;
+            }
+            else {
+                newValue = entry.getValue() == null ? null : entry.getValue().toString();
+            }
+            String value = newValue;
             findSystemItem(1000, entry.getKey()).ifPresent(item -> {
-                String newValue = entry.getValue() == null ? null : entry.getValue().toString();
-                if (!Objects.equals(item.getItemValue(), newValue)) {
-                    item.setItemValue(newValue);
+                if (!Objects.equals(item.getItemValue(), value)) {
+                    item.setItemValue(value);
                     saveItem(item);
                 }
             });
+        }
+    }
+
+    /**
+     * Per-host concurrency weights as stored in system settings. The JSON object keys are the
+     * host names reported in worker heartbeats, values are weights in [0.0, 1.0].
+     */
+    public String getNodeWeightsJson()
+    {
+        String res = getItemValue(1000, NODE_WEIGHTS_KEY, String.class);
+        return (res == null || res.isBlank()) ? "{}" : res;
+    }
+
+    private String normalizeNodeWeights(String raw)
+    {
+        if (raw == null || raw.isBlank()) {
+            return "{}";
+        }
+        Object parsed;
+        try {
+            parsed = objectMapper.readValue(raw, Object.class);
+        }
+        catch (Exception e) {
+            throw new ApiException(400, "NODE_WEIGHTS 不是合法 JSON: " + e.getMessage());
+        }
+        if (!(parsed instanceof Map<?, ?> map)) {
+            throw new ApiException(400, "NODE_WEIGHTS 必须是主机名到权重的 JSON 对象");
+        }
+        Map<String, Double> normalized = new TreeMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            String host = String.valueOf(entry.getKey()).trim();
+            if (host.isEmpty()) {
+                throw new ApiException(400, "NODE_WEIGHTS 的主机名不能为空");
+            }
+            if (!(entry.getValue() instanceof Number number)) {
+                throw new ApiException(400, "节点 " + host + " 的权重必须是数字");
+            }
+            double weight = number.doubleValue();
+            if (!Double.isFinite(weight) || weight < 0.0 || weight > 1.0) {
+                throw new ApiException(400, "节点 " + host + " 的权重必须在 0.0 到 1.0 之间");
+            }
+            normalized.put(host, weight);
+        }
+        try {
+            return objectMapper.writeValueAsString(normalized);
+        }
+        catch (Exception e) {
+            throw new ApiException(400, "NODE_WEIGHTS 序列化失败: " + e.getMessage());
         }
     }
 

@@ -88,10 +88,10 @@ public class TaskQueueManagerV2Impl
     // misfire window could elapse during a long refresh.
     private final Deque<DeferredEnqueue> deferredEnqueues = new ConcurrentLinkedDeque<>();
 
-    private int concurrentLimit;
+    private volatile int concurrentLimit;
     private volatile boolean running = false;
     private String instanceId;
-    private double concurrencyWeight = 1.0;
+    private volatile double concurrencyWeight = 1.0;
 
     private volatile ScheduledFuture<?> pollFuture;
     private volatile ScheduledFuture<?> recoverFuture;
@@ -105,7 +105,7 @@ public class TaskQueueManagerV2Impl
         configService.loadConfig();
         int originalConcurrentLimit = configService.getConcurrentLimit();
         this.concurrencyWeight = configService.getNodeConcurrencyWeight();
-        this.concurrentLimit = Math.max(1, (int) Math.floor(originalConcurrentLimit * this.concurrencyWeight));
+        this.concurrentLimit = effectiveConcurrentLimit(originalConcurrentLimit, this.concurrencyWeight);
         this.instanceId = electionService.getInstanceId();
 
         // Bind live counters into heartbeat service so it can report accurate state
@@ -144,9 +144,43 @@ public class TaskQueueManagerV2Impl
 
         running = true;
         submitScheduledTasks();
+        // Close the startup race: a config save that landed between the initial read and
+        // running=true was skipped by the reload listener, so reconcile once more.
+        refreshConcurrencyConfig();
 
         log.info("Task queue manager started (master-worker mode). originalConcurrentLimit={} weight={} effectiveConcurrentLimit={} instanceId={}",
             originalConcurrentLimit, concurrencyWeight, concurrentLimit, instanceId);
+    }
+
+    private static int effectiveConcurrentLimit(int originalConcurrentLimit, double weight)
+    {
+        return Math.max(1, (int) Math.floor(originalConcurrentLimit * weight));
+    }
+
+    @Override
+    public void refreshConcurrencyConfig()
+    {
+        if (!running) {
+            return;
+        }
+        try {
+            int originalLimit = configService.getConcurrentLimit();
+            double weight = configService.getNodeConcurrencyWeight();
+            int limit = effectiveConcurrentLimit(originalLimit, weight);
+            if (Double.compare(weight, this.concurrencyWeight) == 0 && limit == this.concurrentLimit) {
+                return;
+            }
+            log.info("Concurrency config updated: originalConcurrentLimit={} weight={} effectiveConcurrentLimit={}",
+                originalLimit, weight, limit);
+            this.concurrencyWeight = weight;
+            this.concurrentLimit = limit;
+            heartbeatService.updateCapacity(limit, weight);
+            // Advertise the new slots/weight immediately instead of waiting for the next heartbeat.
+            heartbeatService.publishHeartbeat();
+        }
+        catch (Exception e) {
+            log.warn("Failed to refresh concurrency config", e);
+        }
     }
 
     private boolean subscribeToAssignmentChannel()

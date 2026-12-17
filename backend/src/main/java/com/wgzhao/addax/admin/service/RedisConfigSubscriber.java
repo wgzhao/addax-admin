@@ -20,6 +20,7 @@ public class RedisConfigSubscriber
     private final RedisMessageListenerContainer listenerContainer;
     private final DictService dictService;
     private final UserAuthStateService userAuthStateService;
+    private final TaskQueueManager taskQueueManager;
 
     @PostConstruct
     public void subscribe()
@@ -43,6 +44,7 @@ public class RedisConfigSubscriber
             // Every config reload may carry a type-mapping edit; dropping the cached mapping on
             // each event is cheap and keeps the nodes consistent without another channel.
             dictService.invalidateHiveTypeMapping();
+            taskQueueManager.refreshConcurrencyConfig();
         }
         catch (Exception e) {
             log.error("Failed to handle config reload message, payload={}", body, e);

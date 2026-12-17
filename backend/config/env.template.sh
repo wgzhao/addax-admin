@@ -17,8 +17,9 @@ export REDIS_PORT="6379"
 export REDIS_PASSWORD=""
 export REDIS_DB="0"
 
-# 节点并发权重，取值 (0.0, 1.0]，多节点部署时用不同权重分配负载
-export WEIGHT="1.0"
+# 节点默认并发权重（可选回退值）；推荐在「系统配置 → 执行并发 → 节点权重」按主机名设置，
+# 系统配置中未登记的主机才回退到该值，默认 1.0
+# export WEIGHT="1.0"
 
 # 日志目录跟随应用目录；service.sh 会把该值传给 -Dlogging.file.path
 export LOG_DIR="${APP_HOME:-/opt/app/addax-admin}/logs"
