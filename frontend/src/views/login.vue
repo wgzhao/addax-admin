@@ -135,6 +135,7 @@
     APP_SUPPORT_URL,
   } from '@/config/branding';
   import { APP_ENV_LABEL, APP_VERSION } from '@/config/version';
+  import { resolveSafeRedirect } from '@/utils/auth-redirect';
 
   const formRef = ref<{ validate: () => Promise<{ valid: boolean }>; $el?: HTMLElement } | null>(
     null
@@ -166,23 +167,25 @@
     }
     loading.value = true;
     try {
-      const res: any = await authService.login(auth.value);
-      // 后端返回 ApiResponse<T>，约定 code==0 为成功
+      const res = await authService.login(auth.value);
+      // 后端返回约定 code==0 为成功
       if (res && res.code === 0 && res.data) {
         authStore.setToken(res.data);
         authStore.setUserName(auth.value.username);
-        // Resolve the role before navigating; the first route may depend on it (for example a
-        // scoped user is redirected away from the cross-source dashboard).
+        if (res.mustChangePassword) {
+          authStore.setMustChangePassword(true);
+        }
+        // Resolve the role and password-rotation requirement before navigating.
         await authStore.loadCurrentUser();
-        // The guard stores the full target (filters, page, tab) in ?redirect=; only a same-origin
-        // absolute path is honored, otherwise a crafted link could bounce the user off-site.
-        const rawRedirect = route.query.redirect;
-        const redirect =
-          typeof rawRedirect === 'string' &&
-          rawRedirect.startsWith('/') &&
-          !rawRedirect.startsWith('//')
-            ? rawRedirect
-            : '/';
+        const redirect = resolveSafeRedirect(route.query.redirect);
+        if (authStore.mustChangePassword || Boolean(res.mustChangePassword)) {
+          await router.push(
+            redirect !== '/'
+              ? { path: '/force-change-password', query: { redirect } }
+              : '/force-change-password'
+          );
+          return;
+        }
         await router.push(redirect);
       } else {
         const msg = res && res.message ? res.message : '登录失败';

@@ -1,16 +1,31 @@
 import Requests from '@/utils/requests';
 import User from '@/types/user';
 
+export interface LoginResponse {
+  code: number;
+  message: string;
+  data: string | null;
+  mustChangePassword?: boolean;
+}
+
+export interface ChangePasswordResponse {
+  code: number;
+  message: string;
+  data: string | null;
+  token?: string | null;
+  mustChangePassword?: boolean;
+}
+
 class AuthService {
-  login(user: User) {
-    return Requests.post('/auth/login', {
+  login(user: User): Promise<LoginResponse> {
+    return Requests.post<LoginResponse>('/auth/login', {
       username: user.username,
       password: user.password,
     });
   }
 
   logout() {
-    localStorage.removeItem('token');
+    return Requests.post('/auth/logout');
   }
 
   register(user: User) {
@@ -20,8 +35,8 @@ class AuthService {
     });
   }
 
-  changePassword(currentPassword: string, newPassword: string) {
-    return Requests.post('/auth/change-password', {
+  changePassword(currentPassword: string, newPassword: string): Promise<ChangePasswordResponse> {
+    return Requests.post<ChangePasswordResponse>('/auth/change-password', {
       currentPassword,
       newPassword,
     });

@@ -40,6 +40,7 @@ export default defineConfig(({ command, mode }) => {
               exclude.concat([
                 '**/components/**',
                 '**/login.vue',
+                '**/force-change-password.vue',
                 '**/change-password.vue',
                 '**/not-found.vue',
                 '**/forbidden.vue',

@@ -17,6 +17,7 @@ export interface AccountUser {
   createdAt?: string | null;
   lastLoginAt?: string | null;
   passwordChangedAt?: string | null;
+  mustChangePassword?: boolean;
 }
 
 interface CreateUserPayload {

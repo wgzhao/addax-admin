@@ -83,6 +83,30 @@ describe('requests interceptors', () => {
       expect(pushMock).toHaveBeenCalledWith('/login');
     });
 
+    it('marks mustChangePassword and redirects without logging out on PASSWORD_CHANGE_REQUIRED', async () => {
+      authStore.setToken('initial-token');
+      const promise = responseErrorHandler({
+        response: {
+          status: 403,
+          data: {
+            code: 403,
+            errorCode: 'PASSWORD_CHANGE_REQUIRED',
+            message: '首次登录必须修改默认密码，请先修改密码后再继续使用',
+          },
+          statusText: 'Forbidden',
+        },
+      });
+
+      await expect(promise).rejects.toThrow('首次登录必须修改默认密码');
+      await flushPromises();
+
+      expect(authStore.token).toBe('initial-token');
+      expect(authStore.mustChangePassword).toBe(true);
+      expect(notices.value).toHaveLength(1);
+      expect(notices.value[0].color).toBe('warning');
+      expect(pushMock).toHaveBeenCalledWith('/force-change-password');
+    });
+
     it('uses a string response body as the error message', async () => {
       const promise = responseErrorHandler({
         response: { status: 500, data: 'boom', statusText: 'Internal Server Error' },

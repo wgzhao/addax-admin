@@ -105,6 +105,19 @@ class Requests {
 
           // 处理其他错误状态码
           const responseData: any = data;
+          if (status === 403 && responseData?.errorCode === 'PASSWORD_CHANGE_REQUIRED') {
+            this.authStore.setMustChangePassword(true);
+            const promptMessage =
+              responseData.message || '首次登录必须修改默认密码，请先修改密码后再继续使用';
+            notify(promptMessage, 'warning');
+            import('@/router').then(routerModule => {
+              const current = routerModule.default.currentRoute?.value;
+              if (current?.path !== '/force-change-password') {
+                routerModule.default.push('/force-change-password');
+              }
+            });
+            return Promise.reject(new Error(promptMessage));
+          }
           // 尝试从响应体中获取更具体的错误信息
           if (responseData && typeof responseData === 'string') {
             message = responseData;

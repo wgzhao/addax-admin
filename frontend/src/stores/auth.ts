@@ -10,6 +10,7 @@ export const useAuthStore = defineStore('auth', {
     role: 'guest' as Role,
     displayName: '' as string,
     grants: {} as Record<number, GrantLevel>,
+    mustChangePassword: false,
     roleLoaded: false,
   }),
   actions: {
@@ -21,8 +22,12 @@ export const useAuthStore = defineStore('auth', {
       this.role = 'guest';
       this.displayName = '';
       this.grants = {};
+      this.mustChangePassword = false;
       this.roleLoaded = false;
       localStorage.setItem('authToken', token); // 持久化存储
+    },
+    setMustChangePassword(required: boolean) {
+      this.mustChangePassword = required;
     },
     setDisplayName(displayName: string) {
       this.displayName = displayName;
@@ -45,6 +50,7 @@ export const useAuthStore = defineStore('auth', {
       this.role = 'guest';
       this.displayName = '';
       this.grants = {};
+      this.mustChangePassword = false;
       this.roleLoaded = false;
     },
     async loadCurrentUser() {
@@ -52,6 +58,7 @@ export const useAuthStore = defineStore('auth', {
         this.role = 'guest';
         this.displayName = '';
         this.grants = {};
+        this.mustChangePassword = false;
         this.roleLoaded = true;
         return;
       }
@@ -61,6 +68,10 @@ export const useAuthStore = defineStore('auth', {
         const me = await userService.me();
         this.role = highestRole(me.authorities);
         this.displayName = me.displayName || '';
+        this.mustChangePassword = Boolean(me.mustChangePassword);
+        if (me.username) {
+          this.username = me.username;
+        }
         this.grants = Object.fromEntries(
           (me.grants || []).map(grant => [grant.sourceId, grant.accessLevel])
         ) as Record<number, GrantLevel>;
@@ -79,6 +90,7 @@ export const useAuthStore = defineStore('auth', {
       this.role = 'guest';
       this.displayName = '';
       this.grants = {};
+      this.mustChangePassword = false;
       this.roleLoaded = false;
       localStorage.removeItem('authToken');
       localStorage.removeItem('authUsername');
