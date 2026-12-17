@@ -26,9 +26,6 @@
     </v-alert>
 
     <div v-if="loading" class="settings-shell">
-      <div class="settings-rail rail-skeleton">
-        <div v-for="n in 3" :key="n" class="ds-skeleton" style="height: 54px; margin-bottom: 8px" />
-      </div>
       <div class="settings-main">
         <div v-for="n in 3" :key="n" class="ds-card skeleton-card">
           <div class="ds-skeleton" style="height: 20px; width: 30%" />
@@ -39,29 +36,6 @@
     </div>
 
     <div v-else class="settings-shell">
-      <aside class="settings-rail" aria-label="配置分组">
-        <p class="rail-caption">配置分组</p>
-        <a
-          v-for="item in sections"
-          :key="item.id"
-          class="rail-link"
-          :class="{ 'rail-link--active': activeSection === item.id }"
-          :href="`#${item.id}`"
-          @click.prevent="jumpTo(item.id)"
-        >
-          <span class="rail-index">{{ item.index }}</span>
-          <span class="rail-text">
-            <span class="rail-label">{{ item.label }}</span>
-            <span class="rail-meta">{{ item.meta }}</span>
-          </span>
-          <span v-if="sectionDirty[item.id]" class="rail-dot" aria-label="有未保存修改" />
-        </a>
-        <p class="rail-note">
-          <v-icon size="14">mdi-information-outline</v-icon>
-          切日与并发调整属于运行参数，保存后会立即写库。
-        </p>
-      </aside>
-
       <v-form ref="form" class="settings-main" @submit.prevent="saveSettings">
         <div class="section-row">
           <section id="cfg-basic" class="ds-card setting-card">
@@ -227,6 +201,9 @@
                 校验时按合法插槽处理。
               </p>
             </div>
+            <v-chip size="small" variant="tonal" class="template-count">
+              {{ configuredTemplateCount }} / 6 已配置
+            </v-chip>
           </header>
 
           <div class="editor" :class="{ 'editor--error': !!templateJsonError }">
@@ -360,7 +337,7 @@
 <script setup lang="ts">
   import PageHeader from '@/components/PageHeader.vue';
   import ConfirmDialog from '@/components/ConfirmDialog.vue';
-  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { onBeforeRouteLeave } from 'vue-router';
   import { notify } from '@/stores/notifier';
   import settingsService, { AddaxValidationResult } from '@/service/settings-service';
@@ -500,55 +477,17 @@
     return { text: '配置已同步', color: undefined, icon: 'mdi-shield-check-outline' };
   });
 
-  const sectionDirty = computed<Record<string, boolean>>(() => {
-    if (!diff.value) {
-      return { 'cfg-basic': false, 'cfg-perf': false, 'cfg-template': false };
-    }
-    const { before, after } = diff.value;
-    const changed = (keys: string[]) =>
-      keys.some(key => before.settings[key] !== after.settings[key]);
-    return {
-      'cfg-basic': changed(['ADDAX', 'SWITCH_TIME', 'SCHEMA_REFRESH_TIMEOUT']),
-      'cfg-perf': changed(['CONCURRENT_LIMIT', 'QUEUE_SIZE']),
-      'cfg-template': after.templates.some(
-        (value: string, index: number) => before.templates[index] !== value
-      ),
-    };
-  });
-
-  const sections = computed(() => [
-    {
-      id: 'cfg-basic',
-      index: '01',
-      label: '运行基础',
-      meta: `切日 ${settings.value['SWITCH_TIME'] || '--:--'}`,
-    },
-    {
-      id: 'cfg-perf',
-      index: '02',
-      label: '并发与队列',
-      meta: `并发 ${settings.value['CONCURRENT_LIMIT'] ?? '-'} · 队列 ${
-        settings.value['QUEUE_SIZE'] ?? '-'
-      }`,
-    },
-    {
-      id: 'cfg-template',
-      index: '03',
-      label: '作业模板',
-      meta: `${
-        [
-          R2HJobTemplate,
-          R2RJobTemplate,
-          rRJobTemplate,
-          wHJobTemplate,
-          wRJobTemplate,
-          wDJobTemplate,
-        ].filter(item => item.value.trim()).length
-      } / 6 已配置`,
-    },
-  ]);
-
-  const activeSection = ref('cfg-basic');
+  const configuredTemplateCount = computed(
+    () =>
+      [
+        R2HJobTemplate,
+        R2RJobTemplate,
+        rRJobTemplate,
+        wHJobTemplate,
+        wRJobTemplate,
+        wDJobTemplate,
+      ].filter(item => item.value.trim()).length
+  );
 
   type TemplateAnalysis = {
     state: 'ok' | 'slot' | 'bad' | 'empty';
@@ -734,11 +673,6 @@
       const timeRegex = /^([0-1][0-9]|2[0-3]):[0-5][0-9]$/;
       return timeRegex.test(value) || '时间格式不正确，请使用 HH:mm 格式（如：16:30）';
     },
-  };
-
-  const jumpTo = (id: string) => {
-    activeSection.value = id;
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const formatTemplate = () => {
@@ -993,37 +927,6 @@
 
   const reload = () => loadSettings();
 
-  let sectionObserver: IntersectionObserver | null = null;
-  const visibleSections = new Set<string>();
-
-  const disconnectSectionObserver = () => {
-    sectionObserver?.disconnect();
-    sectionObserver = null;
-    visibleSections.clear();
-  };
-
-  // Track active navigation section via IntersectionObserver to avoid layout reads on every scroll tick.
-  const observeSections = () => {
-    disconnectSectionObserver();
-    if (typeof IntersectionObserver === 'undefined') return;
-    const ids = sections.value.map(item => item.id);
-    sectionObserver = new IntersectionObserver(
-      entries => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) visibleSections.add(entry.target.id);
-          else visibleSections.delete(entry.target.id);
-        }
-        const firstVisible = ids.find(id => visibleSections.has(id));
-        if (firstVisible) activeSection.value = firstVisible;
-      },
-      { rootMargin: '-15% 0px -65% 0px', threshold: 0 }
-    );
-    for (const id of ids) {
-      const el = document.getElementById(id);
-      if (el) sectionObserver.observe(el);
-    }
-  };
-
   const discardOpen = ref(false);
   let leaveResolver: ((value: boolean) => void) | null = null;
 
@@ -1061,25 +964,12 @@
     }
   );
 
-  watch(
-    [loading, () => sections.value.map(item => item.id).join(',')],
-    ([isLoading]) => {
-      if (isLoading) {
-        disconnectSectionObserver();
-        return;
-      }
-      void nextTick(observeSections);
-    },
-    { flush: 'post' }
-  );
-
   onMounted(() => {
     loadSettings();
     window.addEventListener('beforeunload', onBeforeUnload);
   });
 
   onBeforeUnmount(() => {
-    disconnectSectionObserver();
     window.removeEventListener('beforeunload', onBeforeUnload);
   });
 </script>
@@ -1090,116 +980,9 @@
   }
 
   .settings-shell {
-    display: grid;
-    grid-template-columns: 236px minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     gap: 16px;
-    align-items: start;
-  }
-
-  .settings-rail {
-    position: sticky;
-    top: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px;
-    background: var(--ds-surface-raised);
-    border: 1px solid var(--ds-border-default);
-    border-radius: var(--ds-radius-md);
-  }
-
-  .rail-caption {
-    margin: 2px 8px 8px;
-    color: var(--ds-text-3);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0;
-    text-transform: uppercase;
-  }
-
-  .rail-link {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 10px;
-    border-radius: var(--ds-radius-sm);
-    color: inherit;
-    text-decoration: none;
-    transition:
-      background-color 0.15s ease,
-      color 0.15s ease;
-  }
-
-  .rail-link:hover {
-    background: rgba(var(--v-theme-primary), 0.06);
-  }
-
-  .rail-link--active {
-    background: rgba(var(--v-theme-primary), 0.1);
-  }
-
-  .rail-link--active::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: rgb(var(--v-theme-primary));
-  }
-
-  .rail-index {
-    min-width: 20px;
-    color: var(--ds-text-3);
-    font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .rail-link--active .rail-index {
-    color: rgb(var(--v-theme-primary));
-  }
-
-  .rail-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    line-height: 1.35;
-  }
-
-  .rail-label {
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .rail-meta {
-    overflow: hidden;
-    color: var(--ds-text-3);
-    font-size: 11px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .rail-dot {
-    width: 6px;
-    height: 6px;
-    margin-left: auto;
-    border-radius: 50%;
-    background: rgb(var(--v-theme-warning));
-    flex: none;
-  }
-
-  .rail-note {
-    display: flex;
-    gap: 6px;
-    margin: 10px 6px 2px;
-    padding-top: 10px;
-    border-top: 1px solid var(--ds-border-subtle);
-    color: var(--ds-text-3);
-    font-size: 11px;
-    line-height: 1.5;
   }
 
   .settings-main {
@@ -1220,6 +1003,11 @@
     scroll-margin-top: 16px;
     padding: 0;
     overflow: hidden;
+  }
+
+  .template-count {
+    margin-left: auto;
+    flex: none;
   }
 
   .setting-head {
@@ -1672,51 +1460,13 @@
     flex-wrap: wrap;
   }
 
-  .rail-skeleton {
-    min-height: 260px;
-  }
-
   @media (max-width: 1199px) {
     .settings-shell {
-      grid-template-columns: minmax(0, 1fr);
       gap: 12px;
-    }
-
-    .settings-rail {
-      position: static;
-      flex-direction: row;
-      align-items: center;
-      gap: 4px;
-      padding: 6px;
-      overflow-x: auto;
     }
 
     .section-row {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .rail-caption,
-    .rail-note {
-      display: none;
-    }
-
-    .rail-link {
-      flex: none;
-      padding: 7px 10px;
-    }
-
-    .rail-link--active::before {
-      left: 10px;
-      right: 10px;
-      top: auto;
-      bottom: 0;
-      width: auto;
-      height: 2px;
-      border-radius: 2px 2px 0 0;
-    }
-
-    .rail-meta {
-      display: none;
     }
   }
 
