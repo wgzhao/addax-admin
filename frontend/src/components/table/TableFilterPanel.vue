@@ -32,8 +32,18 @@
         </div>
         <div class="filter-group__row">
           <span class="filter-group__label">目标端状态</span>
-          <v-btn-toggle v-model="filters.targetEnabled" mandatory density="compact" variant="outlined">
-            <v-btn v-for="option in TRISTATE_OPTIONS" :key="option.value" :value="option.value" size="small">
+          <v-btn-toggle
+            v-model="filters.targetEnabled"
+            mandatory
+            density="compact"
+            variant="outlined"
+          >
+            <v-btn
+              v-for="option in TRISTATE_OPTIONS"
+              :key="option.value"
+              :value="option.value"
+              size="small"
+            >
               {{ option.label }}
             </v-btn>
           </v-btn-toggle>
@@ -60,8 +70,18 @@
         </div>
         <div class="filter-group__row">
           <span class="filter-group__label">源状态</span>
-          <v-btn-toggle v-model="filters.sourceEnabled" mandatory density="compact" variant="outlined">
-            <v-btn v-for="option in TRISTATE_OPTIONS" :key="option.value" :value="option.value" size="small">
+          <v-btn-toggle
+            v-model="filters.sourceEnabled"
+            mandatory
+            density="compact"
+            variant="outlined"
+          >
+            <v-btn
+              v-for="option in TRISTATE_OPTIONS"
+              :key="option.value"
+              :value="option.value"
+              size="small"
+            >
               {{ option.label }}
             </v-btn>
           </v-btn-toggle>

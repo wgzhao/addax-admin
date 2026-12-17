@@ -2,10 +2,17 @@
   <div class="reconcile-tab">
     <div class="reconcile-tab__toolbar">
       <v-alert type="info" variant="tonal" density="compact" class="reconcile-tab__hint">
-        对账核对 Addax 上报的「读取行数」与「写入行数」是否一致（写入行数 = 读取行数 − 错误行数）；有错误行数会进入失败记录并可触发告警。
+        对账核对 Addax 上报的「读取行数」与「写入行数」是否一致（写入行数 = 读取行数 −
+        错误行数）；有错误行数会进入失败记录并可触发告警。
       </v-alert>
       <v-spacer />
-      <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="load">
+      <v-btn
+        variant="text"
+        size="small"
+        prepend-icon="mdi-refresh"
+        :loading="loading"
+        @click="load"
+      >
         刷新
       </v-btn>
     </div>
@@ -63,7 +70,9 @@
         <span class="text-no-wrap">{{ formatTime(item.createdAt) }}</span>
       </template>
       <template #item.message="{ item }">
-        <span class="reconcile-tab__msg" :title="item.message || ''">{{ item.message || '-' }}</span>
+        <span class="reconcile-tab__msg" :title="item.message || ''">{{
+          item.message || '-'
+        }}</span>
       </template>
     </AppDataTable>
   </div>

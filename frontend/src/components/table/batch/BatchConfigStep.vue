@@ -90,7 +90,8 @@
             density="comfortable"
             class="mt-3"
           >
-            平台建表会生成 Doris DDL（ENGINE=OLAP、键模型、分桶、可选动态分区），键模型和分桶创建后不可修改；
+            平台建表会生成 Doris
+            DDL（ENGINE=OLAP、键模型、分桶、可选动态分区），键模型和分桶创建后不可修改；
             选择「目标表已存在」时只做契约校验与写入，不改动表结构。
           </v-alert>
         </section>
@@ -239,11 +240,7 @@
                 采集源不支持常量列，因此不能由平台注入业务日期。如需该列，请在字段映射中把索引里的日期字段映射到目标业务日期列。
               </v-alert>
             </v-col>
-            <v-col
-              v-if="sourceDbType !== 'elasticsearch' && !isDorisTarget"
-              cols="12"
-              md="6"
-            >
+            <v-col v-if="sourceDbType !== 'elasticsearch' && !isDorisTarget" cols="12" md="6">
               <v-switch
                 v-model="options.rdbms.createPrimaryKey"
                 inset

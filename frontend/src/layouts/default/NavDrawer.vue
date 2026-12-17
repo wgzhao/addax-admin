@@ -62,7 +62,10 @@
 <script setup lang="ts">
   import { useRoute, useRouter } from 'vue-router';
   import { useAuthStore } from '@/stores/auth';
-  import { isMenuActive as isMenuActiveFor, isPathActive as isPathActiveFor } from '@/config/navigation';
+  import {
+    isMenuActive as isMenuActiveFor,
+    isPathActive as isPathActiveFor,
+  } from '@/config/navigation';
   import type { NavItem } from '@/config/navigation';
 
   const open = defineModel<boolean>({ required: true });

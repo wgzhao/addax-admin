@@ -9,7 +9,9 @@
     </div>
 
     <v-alert v-if="retiredCount > 0" type="info" variant="tonal" class="step-alert">
-      当前采集路由下有 {{ retiredCount }} 张已退役的表，不在可新增列表中。如需恢复，请到「采集表」把当前定义切换为「已退役」后恢复。
+      当前采集路由下有
+      {{ retiredCount }}
+      张已退役的表，不在可新增列表中。如需恢复，请到「采集表」把当前定义切换为「已退役」后恢复。
     </v-alert>
 
     <div v-if="loading" class="panel-state">
@@ -171,7 +173,6 @@
       'SF Mono', 'Monaco', 'Inconsolata', 'Roboto Mono', 'Consolas', 'Courier New', monospace;
     font-variant-numeric: tabular-nums;
   }
-
 
   @media (max-width: 760px) {
     .table-stage__toolbar,

@@ -43,10 +43,7 @@ export function useInsightActions(options: {
       return;
     }
     if (stoppable.length < rows.length) {
-      notify(
-        `已跳过 ${rows.length - stoppable.length} 张无权限或正在运行的采集表`,
-        'warning'
-      );
+      notify(`已跳过 ${rows.length - stoppable.length} 张无权限或正在运行的采集表`, 'warning');
     }
     bulkItems.value = stoppable;
     bulkOpen.value = true;

@@ -45,9 +45,9 @@ const generate = (dictCode: number, year: number, includeWeekend: boolean): Prom
 };
 
 const refreshTrade = (year: number): Promise<TradeCalendarRefreshResult> => {
-  return Requests.post(`${base}/1021/refresh-trade/${year}`) as unknown as Promise<
-    TradeCalendarRefreshResult
-  >;
+  return Requests.post(
+    `${base}/1021/refresh-trade/${year}`
+  ) as unknown as Promise<TradeCalendarRefreshResult>;
 };
 
 export default {

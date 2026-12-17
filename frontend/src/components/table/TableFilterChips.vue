@@ -12,12 +12,7 @@
       <span class="filter-chips__label">{{ chip.label }}</span>
       {{ chip.text }}
     </v-chip>
-    <v-btn
-      size="small"
-      variant="text"
-      prepend-icon="mdi-filter-remove-outline"
-      @click="clearAll"
-    >
+    <v-btn size="small" variant="text" prepend-icon="mdi-filter-remove-outline" @click="clearAll">
       清除全部
     </v-btn>
   </div>

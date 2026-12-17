@@ -2,10 +2,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { monitorService } from '@/service/monitor-service';
 import type { InsightItem, InsightParams, InsightResponse } from '@/service/monitor-service';
-import {
-  INSIGHT_TABS,
-  type InsightTabKey,
-} from '@/components/insight/insight-panels';
+import { INSIGHT_TABS, type InsightTabKey } from '@/components/insight/insight-panels';
 import {
   clearInsightChip,
   defaultInsightFilters,
@@ -280,7 +277,9 @@ export function useInsightReport() {
   function tabCount(key: InsightTabKey): number {
     const summary = data.value?.summary;
     if (!summary) return 0;
-    return key === 'all' ? summary.anomalyTables : (summary.byType[key as keyof typeof summary.byType] ?? 0);
+    return key === 'all'
+      ? summary.anomalyTables
+      : (summary.byType[key as keyof typeof summary.byType] ?? 0);
   }
 
   // Browser back/forward rehydrates the whole view; compare canonical signatures so our own

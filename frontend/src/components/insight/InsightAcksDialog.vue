@@ -3,9 +3,7 @@
     <v-card>
       <v-card-title class="font-weight-medium">已忽略的异常</v-card-title>
       <v-card-text>
-        <div class="ack-dialog-hint">
-          忽略到期后会自动恢复提醒；这里可以提前取消。
-        </div>
+        <div class="ack-dialog-hint">忽略到期后会自动恢复提醒；这里可以提前取消。</div>
 
         <v-skeleton-loader v-if="loading" type="list-item-two-line@3" />
 
@@ -73,7 +71,16 @@
   const revoking = ref<number | null>(null);
 
   const groups = computed(() => {
-    const map = new Map<number, { tid: number; sourceName: string; sourceDb: string; sourceTable: string; items: InsightAckItem[] }>();
+    const map = new Map<
+      number,
+      {
+        tid: number;
+        sourceName: string;
+        sourceDb: string;
+        sourceTable: string;
+        items: InsightAckItem[];
+      }
+    >();
     for (const item of items.value) {
       if (!map.has(item.tid)) {
         map.set(item.tid, {
