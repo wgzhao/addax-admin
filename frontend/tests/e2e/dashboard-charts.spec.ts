@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { submitLoginForm } from './helpers/auth';
 import dayjs from 'dayjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -458,11 +459,7 @@ test.describe('dashboard charts', () => {
 
     await page.goto('/login');
     await page.evaluate(() => localStorage.setItem('theme', 'light'));
-    await page.locator('input[autocomplete="username"]').fill(process.env.E2E_USERNAME || 'admin');
-    await page
-      .locator('input[autocomplete="current-password"]')
-      .fill(process.env.E2E_PASSWORD || 'admin123');
-    await page.getByRole('button', { name: '登录' }).click();
+    await submitLoginForm(page);
     await expect(page).toHaveURL('/');
 
     for (const tab of TABS) {

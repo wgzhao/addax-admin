@@ -1,9 +1,10 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import dayjs, { type Dayjs } from 'dayjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { apiLogin } from './helpers/auth';
 
 /**
  * 采集缺失日历的期望值必须跟着每张表所属的采集日历走。
@@ -145,16 +146,6 @@ function seed(): void {
   `);
 }
 
-async function apiToken(request: APIRequestContext): Promise<string> {
-  const username = process.env.E2E_USERNAME || 'admin';
-  const password = process.env.E2E_PASSWORD || 'admin123';
-  const res = await request.post(`${apiBase}/api/v1/auth/login`, { data: { username, password } });
-  expect(res.ok(), `login failed: ${res.status()}`).toBeTruthy();
-  const body = await res.json();
-  expect(body.code).toBe(0);
-  return body.data as string;
-}
-
 interface CalendarRow {
   biz_date: string;
   expected: number;
@@ -165,7 +156,7 @@ interface CalendarRow {
 test('missing calendar judges each source by its own collection calendar', async ({ request }) => {
   seed();
 
-  const token = await apiToken(request);
+  const token = await apiLogin(request, { apiBase });
   const headers = { Authorization: `Bearer ${token}` };
 
   // 字典是直接写库的，让后端重新从字典生成业务日期锚点（交易日历的最后一个日期）

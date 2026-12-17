@@ -4,7 +4,7 @@
 
 1. Backend is running at `http://localhost:50601`
 2. Frontend can be started by `yarn dev` on `http://127.0.0.1:3030`
-3. Default credentials exist: `admin / admin123`
+3. Initial admin account exists (`admin / admin123` on a fresh database, or a rotated password via `E2E_PASSWORD`)
 
 ## Install
 
@@ -18,27 +18,42 @@ npx playwright install chromium
 
 ```bash
 cd frontend
-E2E_USERNAME=admin E2E_PASSWORD=admin123 yarn e2e
+yarn e2e
 ```
+
+### Credentials & first-login password rotation
+
+Built-in default accounts (`admin / admin123`, `user / user123`) must rotate their password before
+calling business APIs. `tests/e2e/helpers/auth.ts` handles this idempotently across runs:
+
+- **Default / fresh database**: When `E2E_PASSWORD` is unset (or still set to a built-in default
+  such as `admin123`), `auth.setup.ts` and `apiLogin()` first try the target E2E password
+  (`E2eAdmin!2026`, or `E2E_ROTATED_PASSWORD` if provided). On the first run against a fresh
+  database, they fall back to `admin123`, rotate the password via `POST /api/v1/auth/change-password`,
+  and reuse the refreshed token. Subsequent runs sign in directly with `E2eAdmin!2026`.
+- **Custom password**: Pass a non-default password via `E2E_USERNAME` / `E2E_PASSWORD` (e.g.
+  `E2E_USERNAME=admin E2E_PASSWORD='YourStrongPassword1' yarn e2e`). On a fresh database, `admin`
+  is rotated from `admin123` to `E2E_PASSWORD` once and reused on reruns; on an already-initialized
+  database, `E2E_PASSWORD` is used directly without modification.
 
 Specs that seed through `psql` also need the database credentials; without them psql falls back to
 the OS user role (`ai`) and fails with `role "ai" does not exist`:
 
 ```bash
 PGHOST=127.0.0.1 PGUSER=addax_admin PGPASSWORD='addax_admin@123' \
-E2E_USERNAME=admin E2E_PASSWORD=admin123 yarn e2e tests/e2e/table-advanced-filter.spec.ts
+E2E_USERNAME=admin E2E_PASSWORD='E2eAdmin!2026' yarn e2e tests/e2e/table-advanced-filter.spec.ts
 ```
 
 `playwright.config.ts` 使用了 `setup` project：
 
-- 先执行 `auth.setup.ts` 登录并写入 `tests/e2e/.auth/user.json`
+- 先执行 `auth.setup.ts` 登录（并在首次运行时自动完成默认密码旋转），写入 `tests/e2e/.auth/user.json`
 - 其他用例默认复用该登录态（减少重复登录耗时）
 
 Headed mode:
 
 ```bash
 cd frontend
-E2E_USERNAME=admin E2E_PASSWORD=admin123 yarn e2e:headed
+yarn e2e:headed
 ```
 
 ## Core state matrix

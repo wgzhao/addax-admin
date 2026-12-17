@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { apiLogin } from './helpers/auth';
 
 /**
  * 切日刷新从失败恢复后，必须通知当初收到失败告警的通道。
@@ -27,8 +28,6 @@ import { fileURLToPath } from 'node:url';
 
 const artifactDir = fileURLToPath(new URL('./artifacts', import.meta.url));
 const apiBase = (process.env.E2E_API_HOST || 'http://localhost:50602').replace(/\/$/, '');
-const username = process.env.E2E_USERNAME || 'admin';
-const password = process.env.E2E_PASSWORD || 'admin123';
 const mockPort = Number(process.env.E2E_DAYCUT_MOCK_PORT || 18890);
 const mockHost = process.env.E2E_DAYCUT_MOCK_HOST || '127.0.0.1';
 const dbName = process.env.E2E_DB_NAME || '';
@@ -172,11 +171,7 @@ test('day-cut recovery notifies only the channels that saw the failure', async (
   );
   test.setTimeout(420_000);
 
-  const login = await request.post(`${apiBase}/api/v1/auth/login`, {
-    data: { username, password },
-  });
-  expect(login.ok(), `login failed: ${login.status()}`).toBeTruthy();
-  const token = (await login.json()).data as string;
+  const token = await apiLogin(request, { apiBase });
 
   const artifact: Record<string, any> = {
     runId,
@@ -281,7 +276,8 @@ test('day-cut recovery notifies only the channels that saw the failure', async (
 
     const recoveryDeliveries = await waitFor(
       () => listDeliveries(request, token, recoveryEvent.id),
-      deliveries => deliveries.length > 0 && deliveries.every(delivery => delivery.status === 'SENT'),
+      deliveries =>
+        deliveries.length > 0 && deliveries.every(delivery => delivery.status === 'SENT'),
       'recovery delivery'
     );
     expect(recoveryDeliveries).toHaveLength(1);
