@@ -19,13 +19,7 @@
       stroke-linecap="round"
       stroke-linejoin="round"
     />
-    <circle
-      v-if="lastPoint"
-      :cx="lastPoint.x"
-      :cy="lastPoint.y"
-      r="2"
-      fill="currentColor"
-    />
+    <circle v-if="lastPoint" :cx="lastPoint.x" :cy="lastPoint.y" r="2" fill="currentColor" />
   </svg>
   <span v-else class="insight-sparkline-empty">-</span>
 </template>

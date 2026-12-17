@@ -147,11 +147,7 @@
       </div>
 
       <v-expand-transition>
-        <InsightFilterAdvanced
-          v-if="advanced"
-          v-model="filters"
-          @apply="emit('apply')"
-        />
+        <InsightFilterAdvanced v-if="advanced" v-model="filters" @apply="emit('apply')" />
       </v-expand-transition>
 
       <InsightFilterChips :chips="chips" @clear="emit('clearChip', $event)" />

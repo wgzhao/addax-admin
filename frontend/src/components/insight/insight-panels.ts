@@ -140,13 +140,25 @@ export function buildInsightHeaders(tab: InsightTabKey): DataTableHeader[] {
     headers.push({ title: '缺失', key: 'missingDays', align: 'end', width: 80 });
     headers.push({ title: '首次缺失', key: 'firstMissingDate', align: 'start', width: 120 });
     headers.push({ title: '最近缺失', key: 'lastMissingDate', align: 'start', width: 120 });
-    headers.push({ title: '缺失日期', key: 'missingDates', align: 'start', width: 300, sortable: false });
+    headers.push({
+      title: '缺失日期',
+      key: 'missingDates',
+      align: 'start',
+      width: 300,
+      sortable: false,
+    });
     headers.push({ title: '最近采集', key: 'lastCollectDate', align: 'start', width: 120 });
   } else if (tab === 'reconcileFail') {
     headers.push({ title: '失败天数', key: 'reconcileFailDays', align: 'end', width: 110 });
     headers.push({ title: '最大差异', key: 'reconcileDiff', align: 'end', width: 110 });
     headers.push({ title: '最近失败', key: 'reconcileLastDate', align: 'start', width: 120 });
-    headers.push({ title: '说明', key: 'reconcileMessage', align: 'start', width: 320, sortable: false });
+    headers.push({
+      title: '说明',
+      key: 'reconcileMessage',
+      align: 'start',
+      width: 320,
+      sortable: false,
+    });
     headers.push({ title: '最近成功', key: 'lastSuccessBizDate', align: 'end', width: 130 });
   }
 

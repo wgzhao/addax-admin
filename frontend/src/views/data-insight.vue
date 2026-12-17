@@ -126,10 +126,7 @@
   import InsightAcksDialog from '@/components/insight/InsightAcksDialog.vue';
   import InsightExplainDialog from '@/components/insight/InsightExplainDialog.vue';
   import MissingDatesDialog from '@/components/insight/MissingDatesDialog.vue';
-  import {
-    INSIGHT_TABS,
-    buildInsightHeaders,
-  } from '@/components/insight/insight-panels';
+  import { INSIGHT_TABS, buildInsightHeaders } from '@/components/insight/insight-panels';
   import { useInsightReport } from '@/composables/useInsightReport';
   import { useInsightActions } from '@/composables/useInsightActions';
   import { useInsightExport } from '@/composables/useInsightExport';

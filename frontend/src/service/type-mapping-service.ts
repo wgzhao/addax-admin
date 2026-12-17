@@ -18,9 +18,10 @@ const create = (mapping: TypeMapping): Promise<TypeMapping> => {
 };
 
 const update = (sourceType: string, mapping: TypeMapping): Promise<TypeMapping> => {
-  return Requests.put(`${base}/${encodeURIComponent(sourceType)}`, mapping) as unknown as Promise<
-    TypeMapping
-  >;
+  return Requests.put(
+    `${base}/${encodeURIComponent(sourceType)}`,
+    mapping
+  ) as unknown as Promise<TypeMapping>;
 };
 
 const remove = (sourceType: string): Promise<void> => {

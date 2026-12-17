@@ -22,7 +22,10 @@ class ReconcileService {
   }
 
   run(tid: number, bizDate: string): Promise<ReconcileRecord> {
-    return Requests.post(`${this.prefix}/run`, { tid, bizDate }) as unknown as Promise<ReconcileRecord>;
+    return Requests.post(`${this.prefix}/run`, {
+      tid,
+      bizDate,
+    }) as unknown as Promise<ReconcileRecord>;
   }
 }
 

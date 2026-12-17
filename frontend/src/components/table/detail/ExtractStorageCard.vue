@@ -447,8 +447,11 @@
   watch(
     () => table.value.targetOptions.doris.partitionMode,
     mode => {
-      if (mode === 'DYNAMIC' && (!table.value.targetOptions.doris.buckets
-        || table.value.targetOptions.doris.buckets === 'AUTO')) {
+      if (
+        mode === 'DYNAMIC' &&
+        (!table.value.targetOptions.doris.buckets ||
+          table.value.targetOptions.doris.buckets === 'AUTO')
+      ) {
         table.value.targetOptions.doris.buckets = '10';
       }
     }

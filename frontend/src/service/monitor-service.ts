@@ -152,9 +152,7 @@ class MonitorService {
   }
 
   deleteInsightAck(tid: number): Promise<number> {
-    return Requests.delete(
-      this.prefix + `/insights/acks/${tid}`
-    ) as unknown as Promise<number>;
+    return Requests.delete(this.prefix + `/insights/acks/${tid}`) as unknown as Promise<number>;
   }
 }
 export const monitorService = new MonitorService();
