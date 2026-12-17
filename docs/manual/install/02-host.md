@@ -119,7 +119,7 @@ export REDIS_PORT="6379"
 export REDIS_PASSWORD=""
 export REDIS_DB="0"
 
-export WEIGHT="1.0"
+# export WEIGHT="1.0"  # 可选回退值；优先使用系统配置中的节点权重
 ```
 
 - `JWT_SECRET`、`ALERT_SECRET_KEY` 由 `install.sh` 首次安装时生成，不要随意修改：前者会使所有登录失效，后者会使已保存的告警通道密钥无法解密。
@@ -180,7 +180,7 @@ sudo systemctl restart addax-admin
 
 ## 9. 多节点部署
 
-Addax Admin 采用 sharing-nothing 架构：多个节点连接同一套 PostgreSQL 与 Redis，通过 Redis 选主和心跳协调调度。每个节点重复上述安装步骤，使用不同的 `--app-home` / `--web-root`（或只装后端，多个后端共用一个 Nginx），并通过 `WEIGHT` 设置该节点的并发负载比例。详见 [调度与并发](../usage/09-scheduling.md)。
+Addax Admin 采用 sharing-nothing 架构：多个节点连接同一套 PostgreSQL 与 Redis，通过 Redis 选主和心跳协调调度。每个节点重复上述安装步骤，使用不同的 `--app-home` / `--web-root`（或只装后端，多个后端共用一个 Nginx），并在「系统配置 → 执行并发 → 节点权重」中按主机名设置各节点的并发负载比例（`WEIGHT` 仅作为未登记主机的回退值）。详见 [调度与并发](../usage/09-scheduling.md)。
 
 ## 10. 排障
 

@@ -50,6 +50,13 @@ public interface TaskQueueManager
         return false;
     }
 
+    /**
+     * Recompute this node's effective concurrency after a system config change.
+     */
+    default void refreshConcurrencyConfig()
+    {
+    }
+
     int clearQueue();
 
     Map<String, Object> getQueueStatus();

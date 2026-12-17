@@ -276,7 +276,7 @@ docker compose up -d
 | `SERVER_PORT`                                                     | `50601`                     | 后端服务端口（容器内）                       |
 | `FRONTEND_PORT`                                                   | `50080`                     | 前端映射到宿主机的端口                       |
 | `LOG_DIR`                                                         | `/app/logs`                 | 后端日志目录（容器内）                       |
-| `WEIGHT`                                                          | `1.0`                       | 节点并发权重，对应 `node.concurrency.weight` |
+| `WEIGHT`                                                          | `1.0`                       | 节点默认并发权重（回退值），对应 `node.concurrency.weight`；系统配置中的节点权重优先 |
 | `ALERT_SECRET_KEY`                                                | 空                          | 告警通道配置加密密钥                         |
 
 更完整的运行参数说明见 [系统配置](04-config.md)。
