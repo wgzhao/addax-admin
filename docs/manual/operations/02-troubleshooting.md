@@ -199,7 +199,6 @@ docker compose exec redis redis-cli ping
 
 - 节点并发是否已满
 - 源级最大并发是否已满
-- 队列长度是否达到上限
 - 节点心跳是否正常
 - 是否存在长时间运行的任务占用 slot
 

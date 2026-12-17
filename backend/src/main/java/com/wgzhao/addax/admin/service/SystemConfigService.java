@@ -96,7 +96,6 @@ public class SystemConfigService
         tmp.put("CUR_DATETIME", LocalDateTime.now().format(DATE_TIME_FMT));
         tmp.put("SWITCH_TIME", dictService.getSwitchTime());
         tmp.put("CONCURRENT_LIMIT", dictService.getConcurrentLimit());
-        tmp.put("QUEUE_SIZE", dictService.getQueueSize());
         tmp.put("ADDAX_HOME", dictService.getAddaxHome());
         tmp.put("SCHEMA_REFRESH_TIMEOUT", dictService.getSchemaRefreshTimeout());
         tmp.put("RDBMS_READER_TEMPLATE", dictService.getRdbmsReaderTemplate());
@@ -168,20 +167,6 @@ public class SystemConfigService
             log.warn("Failed to read CONCURRENT_LIMIT from redis: {}", e.getMessage());
         }
         return dictService.getConcurrentLimit();
-    }
-
-    public int getQueueSize()
-    {
-        try {
-            String s = redisTemplate.opsForValue().get(REDIS_CONFIG_PREFIX + "QUEUE_SIZE");
-            if (s != null) {
-                return Integer.parseInt(s);
-            }
-        }
-        catch (Exception e) {
-            log.warn("Failed to read QUEUE_SIZE from redis: {}", e.getMessage());
-        }
-        return dictService.getQueueSize();
     }
 
     /**

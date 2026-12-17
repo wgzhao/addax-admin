@@ -148,8 +148,8 @@
             <header class="setting-head">
               <span class="setting-mark"><v-icon size="20">mdi-speedometer</v-icon></span>
               <div class="setting-heading">
-                <h2>执行并发与队列</h2>
-                <p>控制单节点并行度与排队上限，避免瞬时任务压垮目标库。</p>
+                <h2>执行并发</h2>
+                <p>控制单节点并行度，避免瞬时任务压垮目标库。</p>
               </div>
             </header>
             <div class="field-grid field-grid--stack">
@@ -170,22 +170,6 @@
                 <p class="field-help">集群总并发 = 该值 × 在线节点数；修改后需重启所有后端节点。</p>
               </div>
 
-              <div class="field">
-                <label class="field-label" for="cfg-queue-size">采集队列长度</label>
-                <v-text-field
-                  id="cfg-queue-size"
-                  v-model.number="settings['QUEUE_SIZE']"
-                  type="number"
-                  min="1"
-                  placeholder="100"
-                  variant="outlined"
-                  density="comfortable"
-                  hide-details="auto"
-                  suffix="条"
-                  :rules="[rules.required, rules.positiveNumber]"
-                />
-                <p class="field-help">排队超过该长度时，新任务会等待下一轮调度。</p>
-              </div>
             </div>
           </section>
         </div>
@@ -421,7 +405,6 @@
     'ADDAX',
     'SWITCH_TIME',
     'CONCURRENT_LIMIT',
-    'QUEUE_SIZE',
     'SCHEMA_REFRESH_TIMEOUT',
   ];
 

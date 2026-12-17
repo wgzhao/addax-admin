@@ -12,6 +12,10 @@ test('系统配置补全表结构刷新超时与 R2R/wR/wD 模板', async ({ pag
   // 运行参数补上了表结构刷新超时。
   await expect(page.locator('#cfg-schema-refresh-timeout')).toBeVisible();
 
+  // 采集队列长度已下线：并发由节点/源级并发控制，排队数量不再作为系统配置项。
+  await expect(page.locator('#cfg-queue-size')).toHaveCount(0);
+  await expect(page.getByText('采集队列长度')).toHaveCount(0);
+
   // 作业模板编辑器包含六个 tab：RDBMS→HDFS 主模板、RDBMS→RDBMS 主模板、RDBMS 读取、HDFS 写入、RDBMS 写入、Doris 写入。
   await expect(page.getByRole('heading', { name: '作业模板' })).toBeVisible();
   for (const label of [
@@ -36,7 +40,7 @@ test('系统配置补全表结构刷新超时与 R2R/wR/wD 模板', async ({ pag
   await expect(page.getByText('6 / 6 已配置')).toBeVisible();
 
   await test.info().attach('sys-settings-templates-summary', {
-    body: 'SCHEMA_REFRESH_TIMEOUT 可见，作业模板六个 tab（含 Doris 写入 wD）齐备且可切换',
+    body: 'SCHEMA_REFRESH_TIMEOUT 可见、采集队列长度已下线，作业模板六个 tab（含 Doris 写入 wD）齐备且可切换',
     contentType: 'text/plain',
   });
 });
