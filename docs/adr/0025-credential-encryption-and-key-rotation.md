@@ -49,21 +49,44 @@
    - `JobContentService.buildJob()` 在合并历史 `reader_plugin_config` / `writer_plugin_config` 时，若检测到遗留敏感键，经单一凭据入口读取实际生效的源/目标端密码，在内存中做**完整字符串精确相等**比较（常量时间 `MessageDigest.isEqual`，不 trim、不忽略大小写、不模糊匹配），比对过程**零副作用**（不写回插件配置、不写日志）：
      - **值与源/目标有效密码严格一致**（冗余副本）：忽略该敏感键、统一走占位符注入，同时输出脱敏 `WARN` 日志（绝不输出原值、不写入任务模板）。
      - **值与源/目标有效密码不一致，或无对应受管凭据**：**严禁静默忽略回退**（避免“能跑但连错账号/口令”的静默漂移）；该表**拒绝渲染且绝不调用 `saveJob()`**（避免留下半成品模板），记录失败事实/执行错误，并将用户可见报错透出至**执行记录与表详情界面**（展示失败原因、具体违规键路径如 `writer_plugin_config.password`、表/对象名及修复步骤「到采集源/目标端确认密码 → 移除该键 → 重新保存」，并注明仅影响该表、其他表照常调度），同时输出脱敏 `WARN`（绝不输出原值）。
-   - **拒绝复用含旧明文的缓存模板**：`EtlExecutionPipeline.resolveJobContent()` 命中 `etl_job.job` 缓存前，必须检查该表插件配置是否含敏感键，以及缓存模板本身是否含未替换的明文敏感键或来自旧版本——命中异常时**绝不回退复用含旧明文的 `etl_job.job`**，直接触发校验/重渲染，失败时记录失败事实并向执行记录与表详情界面输出明确动作提示「到采集表重新保存一次以重建模板（或清除该键后保存）」（仅影响该表、其他表照常调度）。
+   - **拒绝复用含旧明文的缓存模板**：`EtlExecutionPipeline.resolveJobContent()` 命中 `etl_job.job` 缓存前，执行确定性校验——缓存必须非空、所有受管凭据槽位均为预期占位符、且不包含任何违规敏感键（无需模糊猜测是否来自旧版本）；凡不满足则**绝不回退复用旧缓存**，直接触发重渲染或按上述规则拒绝渲染并记录失败事实，向执行记录与表详情界面输出明确动作提示「到采集表重新保存一次以重建模板（或清除该键后保存）」（仅影响该表、其他表照常调度）。
    - 正常源/目标密码槽位在 `etl_job.job` 中始终写入保留占位符（如 `${__ADDAX_SOURCE_PASSWORD__}` / `${__ADDAX_TARGET_PASSWORD__}`）。
    - 真实凭据注入严格发生在 **`EtlExecutionPipeline` 所有配置合并与日期冻结之后、写临时文件之前**，必须解析为 Jackson `ObjectNode` 后按 **JSON AST 节点赋值**（`parameter.put("password", plain)` / `parameter.put("accessKey", plain)`），**严禁使用字符串替换（如 `StringSubstitutor` 或 `String.replace`）**，防止密码中含 `${...}`、双引号 `"` 或反斜杠 `\` 引发二次变量替换或破坏 JSON 结构。
-   - 升级后存量 `etl_job` 行可在首次刷新/切日重渲染覆盖，或由 `rotate-secrets --apply` 同步清空 `generated_for_date = NULL` 促使其下次执行前按新机制重渲染。
+   - **存量 `etl_job` 明文确定性清理与防空白兜底**：`V0013` 升级迁移直接执行 `DELETE FROM public.etl_job;` 彻底清除含停用/低频表在内的全部历史缓存行（见 §10）；同时 `rotate-secrets` 的 `--dry-run` 计数与 `--apply` 亦扫描并清理任何残留的非占位符 `etl_job` 缓存行。清缓存后，已执行过且存在 `job_snapshot` 的表继续优先返回最新执行快照（ADR-0024）；针对 `TableController.getAddaxJob()`（`GET /tables/{tableId}/addax-job`）现状在“无快照且 `getJobContent()` 为空”时会返回 `400 "No job content found"` 的行为，R1 定案**直接复用与执行路径（`resolveJobContent()`）同一套按需渲染与敏感键校验逻辑**（前端请求期间展示加载态，绝不呈现空白）：
+     - 渲染成功：写回**仅含占位符（绝不含真实凭据）**的 `etl_job.job` 缓存并直接返回展示；
+     - 敏感键冲突被拒：返回带具体键路径与修复步骤的可操作错误（不再返回 `400 "No job content found"`），绝不写回 `etl_job`；
+     - 渲染过程本身失败（如连接目标端取 `MAX` 位点失败）：绝不把半成品写回 `etl_job`，返回可读失败原因。
 
 #### 1.2 `etl_execution.job_snapshot` 递归脱敏与 `job_digest` 唯一口径
 
 - 落库前对最终可执行 JSON 进行一次**递归 JSON AST 脱敏**：遍历全部对象与数组节点，凡键名命中 `AuditSanitizer.isSensitiveKey`（含任意插件参数带来的嵌套敏感键），均将其值替换为 `"[REDACTED]"`，生成唯一一份 `redactedJobJson`。
 - 核查 `EtlExecutionService.start()` 与 `buildSnapshot()` 原本会各自调用一次 `sha256(job)`；R1 改为**先脱敏得到 `redactedJobJson`，再统一基于这份 `redactedJobJson` 计算一次 `digest = sha256(redactedJobJson)`**，同时写入 `etl_execution.job_digest` 与 `config_snapshot.execution.jobDigest`，并持久化 `etl_execution.job_snapshot = redactedJobJson`。
+- 存量历史快照在执行 CLI `--scrub-job-snapshots --apply` 清洗时，同样基于脱敏后的 `redactedJobJson` 同步重算并更新 `etl_execution.job_digest` 与 `config_snapshot.execution.jobDigest`，彻底消除“含明文密码 JSON 的 SHA-256”残留风险，使新旧执行摘要口径完全统一（仓库内仅 `EtlExecutionService` 落库写入、前端 `ExecutionHistory.vue` 仅截断展示，无外部校验依赖）。
 - 由此，`GET /tables/{id}/addax-job` 与 `GET /tables/{id}/executions/{executionId}/job` 彻底不再回显任何明文密码。
 
 #### 1.3 运行期明文临时文件生命周期闭环
 
 - **`EtlExecutionPipeline.writeTempJobFile()`**：写入 `job/<yyyy-MM-dd>/<targetDb>.<targetTable>_<bizDateStr>.json` 时以 `PosixFilePermissions.fromString("rw-------")`（`0600`）创建；在 `runPipelineSteps` 调用 `addaxProcessRunner.run(...)` 的外层 **`finally` 块中立即删除该临时文件**（无论执行成功、失败、租约失效或启动异常）。同时在后端启动阶段及每日切日清理中扫描回收超过最大运行时长或历史日期目录中因 JVM 异常崩溃残留的 `job/` 临时文件。
 - **`TargetHealthCheckService.checkHdfsWrite()`**：HDFS 写入冒烟探针通过 `Files.createTempFile("addax-target-check", ".json")` 生成的临时作业文件同样含目标连接参数；统一收口至单一目标解密入口，创建时显式传入 `PosixFilePermissions.asFileAttribute(rw-------)`（`0600`），并维持既有 `finally` 块中的 `Files.deleteIfExists(jobFile)` 清理。
+
+#### 1.4 否定性决策：不采用 Addax 原生 `${enc:...}` 落库，明确临时文件与后续导出边界
+
+经源码核实，**明确排除将 Addax 原生 `${enc:...}` 作为数据库落库加密方案或 R1 执行临时文件加密方案**，原因基于以下四项客观事实：
+
+1. **硬编码密钥与盐值**：`Addax/core/.../EncryptUtil.java`（L72–131）中的 `SECRET_KEY` 与 `SALT` 硬编码在开源源码中，任何拿到密文的人均可直接解开；
+2. **固定 IV 暴露密码复用**：AES-GCM IV 固定取 `SECRET_KEY` 前 12 字节（固定 Key + 固定 IV），相同密码产生恒等密文，直接暴露跨源/目标密码复用且破坏 GCM 安全性；
+3. **无法纳入平台密钥治理**：不受 `ADDAX_SECRET_KEY` 管控，也无法参与双密钥轮换；
+4. **非全局解密、会破坏非 RDBMS 插件**：Addax 解密逻辑不在 `core` 层，仅存在于 `lib/addax-rdbms` 的 `OriginalConfPretreatmentUtil` 中；`doriswriter`（`DorisKey.java` L117/167）、`mongodbreader`（`MongoUtil.java` L84）与 `elasticsearchreader`（`ESReader.java` L97）均直接透传原值、不解密 `${enc:...}`。
+
+据此明确两项边界：
+
+- **R1 执行临时文件策略**：全引擎统一坚持 §1.3 的「内存中按 JSON AST 节点注入 → 写入 `0600` 临时文件 → Addax 进程结束后 `finally` 立即删除 + 崩溃残留回收」，**不在 R1 中向临时文件写入 `${enc:...}`**，避免破坏 Doris、MongoDB、Elasticsearch 等非 RDBMS 插件。
+- **「导出可执行作业」归入后续独立 PR（R1 不预置界面入口、不阻塞 R1）**：
+  - 默认接口 `GET /tables/{id}/addax-job` 与 `GET /tables/{id}/executions/{executionId}/job` 仍只返回脱敏/占位符快照，**不提供明文导出**；
+  - 后续独立 PR 如需支持排障场景导出可执行作业，必须满足以下验收边界：按需实时生成、不缓存、不回写 `etl_job`；仅 `admin` 可触发并写入审计日志（记录操作者、表 ID、涉及源/目标 ID，绝不记录密码）；
+  - 后续 PR 的两条可选实现路径：
+    1. **默认方案：基于 Addax `core` 变量替换（`${VAR}` + 运行期 `-D` 传参，标注为「后续阶段待验证」）**：尽管源码可见 `Configuration.from(String)` 调用 `StrUtil.replaceVariable()` 读取 `System.getProperty`，仍必须在后续 PR 中完成全插件端到端实测验证；同时明确提示命令行直接传 `-p "-D..."` 会进入 shell 历史与进程列表，建议通过环境变量或脚本注入；
+    2. **RDBMS 可选方案：仅对已验证支持的 RDBMS 作业可选导出 `${enc:...}`**：严格限定在已验证解密的 RDBMS 插件范围，并在界面与导出提示中明确告警「该密文可被任意装有 Addax 的机器解开、导出文件含可执行凭据，请用后即删、不要入库或入 Git」。
 
 ### 2. 统一加密引擎与密文格式（`SecretCipher`）
 
@@ -233,11 +256,11 @@ fi
 
   | 参数 | 默认值 | 语义 |
   |---|---|---|
-  | `--dry-run` | 开启（默认行为） | 显式声明只读演练，不修改任何数据库记录 |
-  | `--apply` | 关闭 | 显式确认写入数据库（加密明文、迁移 `v1:`、将旧 `keyFp` 重加密为当前 `activeKeyFp`，并将存量 `etl_job.generated_for_date` 置空触发占位符重渲染） |
+  | `--dry-run` | 开启（默认行为） | 显式声明只读演练，不修改任何数据库记录；输出各表待迁移/待轮换/已最新/失败计数及残留非占位符 `etl_job` 缓存条数 |
+  | `--apply` | 关闭 | 显式确认写入数据库（加密明文、迁移 `v1:`、将旧 `keyFp` 重加密为当前 `activeKeyFp`，并扫描删除任何残留的非占位符 `etl_job` 缓存行） |
   | `--json` | 关闭 | 以结构化 JSON 输出各表统计、活跃/旧指纹与失败明细，便于脚本与 CI 解析 |
   | `--scope=all\|source\|target\|alert` | `all` | 限定凭据加密/轮换对象范围，便于定位后定向重试 |
-  | `--scrub-job-snapshots` | 关闭 | 显式开启对历史 `etl_execution.job_snapshot`（近 30 条未清空记录）执行幂等递归脱敏（与 `AuditSanitizer.isSensitiveKey` 同口径）；默认不执行。配合 `--dry-run` 时先输出待清理的历史快照条数；配合 `--apply` 时按单条原子事务原地写回脱敏 JSON，**保持原有历史 `job_digest` 不变**。文档、CLI `--help` 与 `--apply` 输出均须显式提示「**历史快照脱敏不可逆（原明文密码无法通过重跑恢复）**」及「升级前 `pg_dump` 备份仍保留历史明文，需按组织备份保留期限一并清理或过期销毁」 |
+  | `--scrub-job-snapshots` | 关闭 | 显式开启对历史 `etl_execution.job_snapshot`（近 30 条未清空记录）执行幂等递归脱敏（与 `AuditSanitizer.isSensitiveKey` 同口径）；默认不执行。配合 `--dry-run` 时先输出待清理的历史快照条数；配合 `--apply` 时按单条原子事务原地写回脱敏后的 `redactedJobJson`，**并同步基于该 `redactedJobJson` 重算并更新 `etl_execution.job_digest`（及 `config_snapshot.execution.jobDigest`）**，消除库内残留“含明文密码 JSON 的 SHA-256”被离线爆破弱口令的风险（历史记录的 `job_digest` 将随之更新并与 §1.2 新执行口径完全一致；仓库内仅 `EtlExecutionService` 落库写入、无外部契约依赖）。文档、CLI `--help` 与 `--apply` 输出均须显式提示「**历史快照脱敏不可逆（原明文密码无法通过重跑恢复）**」及「升级前 `pg_dump` 备份仍保留历史明文，需按组织备份保留期限一并清理或过期销毁」 |
   | `-h`, `--help` | — | 打印用法与参数说明 |
 
 - **幂等与断点重跑**：目标字段已是 `enc:v2:<activeKeyFp>:...` 的记录（及已完成脱敏的历史 `job_snapshot`）自动判为 `SKIPPED_CURRENT` 跳过；重复执行或修复单条失败后重跑结果完全幂等。
@@ -285,7 +308,7 @@ fi
    - 当存在待迁移明文、历史 `v1`、旧/未知指纹或异常记录时，状态页卡片高亮提醒并直接展示**可一键复制**的 `rotate-secrets` 命令（如主机 `bin/service.sh rotate-secrets --apply` / Docker 对应执行命令）与文档指引。
 4. **多节点 HA 指纹一致性（仅 `admin` 可见，定案）**：
    - 在 `WorkerHeartbeatService.WorkerInfo` 中新增非敏感字段 `secretCipherVersion`（`int`）与 `secretKeyFingerprint`（8 位十六进制）。
-   - `GET /cluster/nodes` 保持全员登录可读，但在 `ClusterController` 组装返回 DTO 时显式按 `authzService.isAdmin()` 裁剪：仅对 `admin` 返回 `secretKeyFingerprint` 与 `secretCipherVersion`，非管理员响应中不输出（或置空）这两个字段。
+   - `GET /cluster/nodes` 保持全员登录可读，但在 `ClusterController` 组装返回 DTO 时显式按 `authzService.isAdmin()` 裁剪：仅对 `admin` 输出 `secretKeyFingerprint` 与 `secretCipherVersion`，非管理员响应中**直接不输出（省略这两个字段）**，确保接口验收断言稳定。
    - 当系统状态页检测到在线节点指纹不一致时，向管理员标红提示轮换尚未全集群同步。
 
 ### 10. 数据库迁移（ADR-0022）
@@ -302,7 +325,15 @@ fi
 -- in the same transaction right after versioned migrations to recreate it.
 drop view if exists public.vw_etl_table_with_source;
 alter table public.etl_source alter column pass type text;
+
+-- Deterministically purge legacy cached job templates containing plaintext credentials
+-- (including disabled/low-frequency tables). etl_job.job is NOT NULL and no table holds
+-- an inbound foreign key referencing etl_job; active tables re-render placeholder
+-- templates lazily on next refresh or execution.
+delete from public.etl_job;
 ```
+
+> **清空 `etl_job` 选型说明**：经核查 `V0001__baseline.sql`（L307–310、L2105），`public.etl_job.job` 约束为 `NOT NULL`（故不可 `SET job = NULL`），且全库没有任何表的外键指向 `etl_job`；同时 `JobContentService.isCacheValid`、`saveJob` 与 `EtlExecutionPipeline.resolveJobContent` 均已原生支持 `etl_job` 行缺失时现场渲染并新建缓存。因此 `DELETE FROM public.etl_job;` 是最安全且彻底的确定性清理方案，杜绝停用或低频表长期在库内残留明文密码。
 
 配套同步更新 `EtlSource.java` 中 `@Column(name = "pass", columnDefinition = "text")`（移除 `length = 64`）。`etl_target.connect_config` 与 `alert_channel.config_ciphertext` 均已为 `text`，无需扩列。
 
@@ -316,8 +347,8 @@ R1 实现 PR 必须同步更新以下中英文安装、升级与运维文档，�
 - `docs/manual/install/02-host.md` 与 `scripts/bundle/host/README.md`（主机首次安装自动生成、已有升级补写 `config/env.sh` 命令、权限 `0600`、`bin/service.sh rotate-secrets`）
 - `docs/manual/install/03-source.md`（本地开发与源码构建密钥配置，说明与生产隔离）
 - `docs/manual/install/04-config.md`（`ADDAX_SECRET_KEY`、`ADDAX_SECRET_KEY_PREVIOUS`、`ADDAX_SECRET_AUTO_MIGRATE` 及 `ALERT_SECRET_KEY`/`JWT_SECRET` 废弃说明）
-- `docs/manual/install/05-upgrade.md`（升级前备份提醒；**密钥独立于 DB 备份保管**与**升级前 `pg_dump` 备份仍含历史明文、需按组织备份保留期限妥善清理或过期销毁**并列说明；禁止混跑与统一升级顺序；单向升级与固定回滚顺序；上线后五步轮换手册及 `--scrub-job-snapshots` 不可逆说明）
-- `docs/manual/operations/01-monitoring.md` 与 `docs/manual/operations/02-troubleshooting.md`（系统状态页凭据加密卡片解读、多节点指纹漂移排查、三类错误定位与修复步骤）
+- `docs/manual/install/05-upgrade.md`（升级前备份提醒；**密钥独立于 DB 备份保管**与**升级前 `pg_dump` 备份仍含历史明文、需按组织备份保留期限妥善清理或过期销毁**并列说明；禁止混跑与统一升级顺序；单向升级与固定回滚顺序；上线后五步轮换手册；`--scrub-job-snapshots` 不可逆说明及**清洗后历史执行 `jobDigest` 变化属预期行为**提示）
+- `docs/manual/operations/01-monitoring.md` 与中英文 `docs/manual/operations/02-troubleshooting.md`（系统状态页凭据加密卡片解读、多节点指纹漂移排查、三类错误定位与修复步骤，并与中英文 `05-upgrade.md` 并列说明 **`--scrub-job-snapshots --apply` 后历史执行 `jobDigest` 变化属预期行为、非作业被篡改**）
 - `docs/demo/demo-script.md`（Demo 环境独立密钥说明，与 R2 衔接）
 
 ### 12. 测试与验收矩阵
@@ -328,17 +359,17 @@ R1 实现 PR 必须同步更新以下中英文安装、升级与运维文档，�
 | 启动期 Fail-Closed | 缺失 `ADDAX_SECRET_KEY`、占位符、长度 `< 32`、全相同/重复模式/低熵弱值、`PREVIOUS == ACTIVE` 均拒绝启动且日志给出环境变量名、生成命令与文档路径，绝不打印密钥值 |
 | 单一解密入口覆盖 | RDBMS/Mongo/ES 采集源测试连接、列库表、建作业；`RdbmsTargetAdapter` MySQL 源元信息直连；RDBMS/Doris/HDFS 目标测试连接、健康检查（含 HDFS 冒烟探针）、DDL、`MAX` 位点、建作业；`AlertChannelService` CRUD 与测试发送 |
 | 接口脱敏与前端 UX | `GET/POST/PUT /targets` 对 admin 仅返回 `PASS_SENTINEL`（绝不返回明文或密文）；`POST /targets` 提交 sentinel（或必填空密码）返回 `400` 提示「新建时必须填写密码」；`PUT /targets/{id}` 与 `POST /targets/test-connect` / `health-check` 正确识别 sentinel；`target.vue` 编辑界面不向用户展示裸 `**UNCHANGED**`；`SourceController` 与 `TargetController` 语义级 `passwordChanged` 准确且审计快照无明文 |
-| 作业模板、快照与临时文件 | `reader_plugin_config`/`writer_plugin_config` 含敏感键时保存返回 `400`（含具体键路径如 `writer_plugin_config.password`）且原库记录保持原状，前端前置校验高亮提示；历史遗留敏感键在内存中与源/目标有效密码做常量时间完整字符串精确相等比对（不 trim、不忽略大小写、零副作用），一致时忽略并输出脱敏 `WARN`，不一致时拒绝渲染且绝不调用 `saveJob()`，将键路径与修复步骤透出到表详情与执行记录界面（不影响其他表）；`resolveJobContent()` 拒绝回退复用含旧明文的 `etl_job.job` 缓存并输出明确重建提示；`etl_job.job` 仅存占位符；含 `${...}` / `"` / `\` 的特殊密码经 JSON AST 注入后 JSON 仍合法；`EtlExecutionPipeline` 与 HDFS 冒烟临时文件权限均为 `0600` 并在 `finally` 立即删除；`etl_execution.job_snapshot` 递归脱敏覆盖任意嵌套敏感键；`job_digest` 与 `config_snapshot.execution.jobDigest` 严格一致且来自同一份 `redactedJobJson` |
+| 作业模板、快照与临时文件 | `reader_plugin_config`/`writer_plugin_config` 含敏感键时保存返回 `400`（含具体键路径如 `writer_plugin_config.password`）且原库记录保持原状，前端前置校验高亮提示；历史遗留敏感键在内存中与源/目标有效密码做常量时间完整字符串精确相等比对（不 trim、不忽略大小写、零副作用），一致时忽略并输出脱敏 `WARN`，不一致时拒绝渲染且绝不调用 `saveJob()`，将键路径与修复步骤透出到表详情与执行记录界面（不影响其他表）；`resolveJobContent()` 校验缓存非空、凭据槽位均为预期占位符且无违规敏感键，不满足时绝不复用旧缓存并输出明确重建提示；`etl_job.job` 仅存占位符；含 `${...}` / `"` / `\` 的特殊密码经 JSON AST 注入后 JSON 仍合法；`EtlExecutionPipeline` 与 HDFS 冒烟临时文件权限均为 `0600`、不写 `${enc:...}` 并在 `finally` 立即删除；`etl_execution.job_snapshot` 递归脱敏覆盖任意嵌套敏感键；`job_digest` 与 `config_snapshot.execution.jobDigest` 严格一致且来自同一份 `redactedJobJson` |
 | 单条故障隔离 | 人为损坏单条 `etl_source` 或 `etl_target` 密文：应用正常启动，其他源/表/目标照常运行，仅该条报错并返回资源类型+ID+对象名称+密文指纹+处理指引，不泄露密文/密钥/明文 |
-| 离线 CLI 与幂等轮换 | `rotate-secrets` 默认 `--dry-run` 零写库；`--apply` 迁移明文+`v1:`+旧 `keyFp` 全部转为当前 `keyFp`；二次执行全量跳过（幂等）；`--scrub-job-snapshots` 默认不执行、`--dry-run` 报待清理条数、`--apply` 幂等脱敏历史快照且不改历史 `job_digest`，`--help` 与 `--apply` 输出含不可逆提示；单条损坏 JSON/密文回滚保持原状并返回退出码 `1`、其余成功记录保留；修复后重跑退出码 `0`；`--json` 结构合法；错误参数退出码 `2`；缺失密钥/DB 不可达退出码 `3`；`audit_event` 记录脱敏审计 |
+| 离线 CLI 与幂等轮换 | `rotate-secrets` 默认 `--dry-run` 零写库（并统计残留非占位符 `etl_job` 条数）；`--apply` 迁移明文+`v1:`+旧 `keyFp` 全部转为当前 `keyFp` 并清理残留非占位符 `etl_job` 行；二次执行全量跳过（幂等）；`--scrub-job-snapshots` 默认不执行、`--dry-run` 报待清理条数、`--apply` 幂等脱敏历史快照并同步基于 `redactedJobJson` 重算更新 `job_digest`（及 `config_snapshot.execution.jobDigest`），`--help` 与 `--apply` 输出含不可逆提示与旧备份销毁提醒；单条损坏 JSON/密文回滚保持原状并返回退出码 `1`、其余成功记录保留；修复后重跑退出码 `0`；`--json` 结构合法；错误参数退出码 `2`；缺失密钥/DB 不可达退出码 `3`；`audit_event` 记录脱敏审计 |
 | 自动迁移开关与混跑防护 | 默认 `auto-migrate=false` 启动不改写明文，仅日志与状态页提醒；开启 `auto-migrate=true` 且 Redis 存在旧版本心跳时拒绝迁移并告警；无旧节点时正常幂等迁移 |
-| 可观测性与权限裁剪 | `GET /system/encryption-status` 位于 `GET /**` 之前且仅 `admin` 可访问（非 admin 返回 403）；验证执行过程零次调用 `SecretCipher.decrypt`；准确统计各类前缀计数与递归键名统计的 `legacyPluginSecretTableCount`（计数 `> 0` 时状态页提供带筛选直达采集表列表入口）；`/cluster/nodes` 仅向 `admin` 暴露 `secretKeyFingerprint`，非 admin 裁剪该字段；状态页展示一键复制的 `rotate-secrets` 命令 |
-| 数据库迁移 | 全新库与模拟存量库（含 `vw_etl_table_with_source` 与 64 字符内历史明文）执行纯 SQL 迁移 `V0013` 后由 `EtlTableView.reconcile` 在同事务内重建视图，扩列后可写入 >200 字符密文且视图查询正常 |
+| 可观测性与权限裁剪 | `GET /system/encryption-status` 位于 `GET /**` 之前且仅 `admin` 可访问（非 admin 返回 403）；验证执行过程零次调用 `SecretCipher.decrypt`；准确统计各类前缀计数与递归键名统计的 `legacyPluginSecretTableCount`（计数 `> 0` 时状态页提供带筛选直达采集表列表入口）；`/cluster/nodes` 仅向 `admin` 输出 `secretKeyFingerprint` 与 `secretCipherVersion`，非 admin 响应直接省略这两个字段；状态页展示一键复制的 `rotate-secrets` 命令 |
+| 数据库迁移 | 全新库与模拟存量库（含 `vw_etl_table_with_source`、64 字符内历史明文与存量 `etl_job` 行）执行纯 SQL 迁移 `V0013` 后由 `EtlTableView.reconcile` 在同事务内重建视图，存量 `etl_job` 已清空且扩列后可写入 >200 字符密文；未执行过的表首次访问 `TableController.getAddaxJob()` 复用 `resolveJobContent()` 按需渲染并写回占位符模板（不返回 400 `"No job content found"` 或空白；敏感键冲突或取 `MAX` 位点失败时返回可读错误且不写半成品），已执行过的表仍优先返回最新 `job_snapshot` |
 
 ## 影响与安全边界
 
-- **Schema**：新增纯 SQL 迁移 `V0013__widen_source_pass_for_encryption.sql` 扩宽 `etl_source.pass` 为 `text` 并由 `SchemaMigrationRunner` 同事务重建 `vw_etl_table_with_source`；无新增业务表。
+- **Schema**：新增纯 SQL 迁移 `V0013__widen_source_pass_for_encryption.sql` 扩宽 `etl_source.pass` 为 `text`、清空历史 `etl_job` 明文缓存，并由 `SchemaMigrationRunner` 同事务重建 `vw_etl_table_with_source`；无新增业务表。
 - **对 ADR-0022 的兼容边界**：本次为单向不可逆停机升级，禁止新旧节点混跑；升级后向后兼容读取存量明文与历史 `v1:` 告警通道，直至 `rotate-secrets --apply` 完成全量迁移。
-- **对 ADR-0024 的语义修订**：`etl_execution.job_snapshot` 改为落库前递归脱敏，`job_digest` 基于脱敏后的任务 JSON 计算，因而不再对源/目标密码或加密密钥轮换敏感；历史未清洗快照保留原有 `job_digest`。
+- **对 ADR-0024 的语义修订**：`etl_execution.job_snapshot` 改为落库前递归脱敏，`job_digest` 基于脱敏后的任务 JSON 计算，因而不再对源/目标密码或加密密钥轮换敏感；执行 `--scrub-job-snapshots --apply` 清洗历史快照时同步基于 `redactedJobJson` 重算更新历史 `job_digest`（及 `config_snapshot.execution.jobDigest`），消除库内残留明文哈希离线爆破风险（前端 `ExecutionHistory.vue` 仅截断展示，无校验依赖）。
 - **AAD 与密文互换残留风险**：为支持 `INSERT` 落库前加密（尚未生成自增 `id`），GCM AAD 仅绑定 `enc:v2:<keyFp>` 而不绑定 `(table, row_id)`。因此，已获得数据库写权限的攻击者理论上可将一条记录的密文复制到另一条记录（但拥有 DB 写权限本即可直接篡改 `url`/`username` 或注入恶意目标端，属于可接受残留风险）。
 - **配置与前端**：生产环境首次部署或升级必须提供高熵 `ADDAX_SECRET_KEY`，不再允许无密钥静默降级或复用 `JWT_SECRET` 做新写入；`target.vue` 对齐无裸 sentinel 体验；`status.vue` 新增管理员可见的「凭据加密状态」卡片、一键复制命令与节点指纹一致性提示。
