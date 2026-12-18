@@ -12,6 +12,7 @@ import com.wgzhao.addax.admin.alert.model.AlertRule;
 import com.wgzhao.addax.admin.alert.repo.AlertChannelRepo;
 import com.wgzhao.addax.admin.alert.repo.AlertRuleRepo;
 import com.wgzhao.addax.admin.exception.ApiException;
+import com.wgzhao.addax.admin.security.SecretResourceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -174,7 +175,10 @@ public class AlertChannelService
 
     public JsonNode decryptConfig(AlertChannel channel)
     {
-        return cipher.decrypt(channel.getConfigCiphertext());
+        return cipher.decrypt(
+            channel.getConfigCiphertext(),
+            SecretResourceContext.of("ALERT_CHANNEL", channel.getId(), channel.getName())
+        );
     }
 
     public AlertChannelDto toDto(AlertChannel channel)

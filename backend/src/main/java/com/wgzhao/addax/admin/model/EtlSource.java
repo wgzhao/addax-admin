@@ -1,6 +1,5 @@
 package com.wgzhao.addax.admin.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import tools.jackson.databind.JsonNode;
 import com.wgzhao.addax.admin.common.DbType;
@@ -25,7 +24,7 @@ import java.time.LocalTime;
 @Data
 public class EtlSource
 {
-    /** Sentinel returned to the client instead of the real password. */
+    /** Request-only sentinel sent by the client to retain the stored password; never emitted in responses. */
     public static final String PASS_SENTINEL = "**UNCHANGED**";
 
     @Id
@@ -42,24 +41,11 @@ public class EtlSource
     @Column(name = "username", length = 64)
     private String username;
 
-    @JsonIgnore   // suppress Lombok's getPass() from serialization
-    @Column(name = "pass", length = 64)
+    // Write-only on JSON binding: controllers accept incoming passwords from request bodies,
+    // while serialized responses always go through SourceView and never leak pass or sentinel.
+    @JsonProperty(value = "pass", access = JsonProperty.Access.WRITE_ONLY)
+    @Column(name = "pass", columnDefinition = "text")
     private String pass;
-
-    // Always serializes as the sentinel so the real password never crosses the wire.
-    @JsonProperty("pass")
-    public String getPassDisplay()
-    {
-        return PASS_SENTINEL;
-    }
-
-    // Accepts whatever the client sends (sentinel or new password); the service
-    // layer decides whether to persist it.
-    @JsonProperty("pass")
-    public void setPassDisplay(String value)
-    {
-        this.pass = value;
-    }
 
     @Column(name = "start_at")
     private LocalTime startAt;

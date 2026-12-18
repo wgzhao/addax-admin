@@ -9,6 +9,8 @@ import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.repository.EtlStatisticRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.SecureTempFiles;
 import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.JobReportTokenService;
@@ -77,6 +79,7 @@ public class TargetHealthCheckService
     private final EtlStatisticRepo etlStatisticRepo;
     private final ObjectMapper objectMapper;
     private final JobReportTokenService jobReportTokenService;
+    private final CredentialCipherService credentialCipherService;
 
     /** 检查清单：前端据此先渲染所有检查项，再逐项请求结果。 */
     public TargetHealthCheckPlan plan(EtlTarget target)
@@ -232,7 +235,7 @@ public class TargetHealthCheckService
 
         HdfsTargetSettings settings;
         try {
-            settings = HdfsTargetSettings.from(target, objectMapper);
+            settings = HdfsTargetSettings.from(target, objectMapper, credentialCipherService);
         }
         catch (RuntimeException e) {
             return item("hdfsWrite", "fail", messageOf(e), "修正目标端连接配置 JSON 后重试");
@@ -251,7 +254,7 @@ public class TargetHealthCheckService
         Path jobFile = null;
         try {
             String job = hdfsTargetAdapter.buildSmokeWriterJob(target);
-            jobFile = Files.createTempFile("addax-target-check", ".json");
+            jobFile = SecureTempFiles.createRestrictedTempFile("addax-target-check", ".json");
             Files.writeString(jobFile, job, StandardCharsets.UTF_8);
 
             Path script = Path.of(dictService.getAddaxHome(), "bin", "addax.sh");

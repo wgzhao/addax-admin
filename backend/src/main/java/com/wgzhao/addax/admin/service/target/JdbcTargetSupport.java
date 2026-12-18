@@ -7,6 +7,8 @@ import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.SecretCryptoException;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.JdbcConnectionManager;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
@@ -45,6 +47,7 @@ public class JdbcTargetSupport
     private final ColumnMappingService columnMappingService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcConnectionManager jdbcConnectionManager;
+    private final CredentialCipherService credentialCipherService;
 
     public record ConnectInfo(String url, String username, String password)
     {
@@ -80,12 +83,48 @@ public class JdbcTargetSupport
             {
                 return null;
             }
-            return new ConnectInfo(url, text(node, "username"), text(node, "password"));
+            String password = credentialCipherService.decryptTargetPassword(target, text(node, "password"));
+            return new ConnectInfo(url, text(node, "username"), password);
+        }
+        catch (SecretCryptoException e)
+        {
+            throw e;
         }
         catch (Exception e)
         {
             log.warn("Invalid connect_config for target {}: {}", target.getId(), e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Strict variant for save/test-connect paths where missing or malformed JSON must surface as 400.
+     */
+    public ConnectInfo requireTargetConnection(EtlTarget target)
+    {
+        String config = target == null ? null : target.getConnectConfig();
+        if (config == null || config.isBlank())
+        {
+            throw new ApiException(400, "connectConfig is required");
+        }
+        try
+        {
+            JsonNode node = objectMapper.readTree(config);
+            String url = text(node, "url");
+            if (url == null || url.isBlank())
+            {
+                throw new ApiException(400, "connectConfig.url is required");
+            }
+            String password = credentialCipherService.decryptTargetPassword(target, text(node, "password"));
+            return new ConnectInfo(url, text(node, "username"), password);
+        }
+        catch (ApiException e)
+        {
+            throw e;
+        }
+        catch (Exception e)
+        {
+            throw new ApiException(400, "Invalid connectConfig JSON");
         }
     }
 

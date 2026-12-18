@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlTarget;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 
 import java.util.Locale;
 import java.util.Set;
@@ -41,7 +42,8 @@ public record HdfsTargetSettings(
 
     private static final String HIVE_URL_PREFIX = "jdbc:hive2://";
 
-    public static HdfsTargetSettings from(EtlTarget target, ObjectMapper objectMapper)
+    public static HdfsTargetSettings from(
+        EtlTarget target, ObjectMapper objectMapper, CredentialCipherService credentialCipherService)
     {
         if (target == null)
         {
@@ -80,10 +82,14 @@ public record HdfsTargetSettings(
         }
 
         String driverClassName = text(root, "driverClassName");
+        String rawPassword = text(root, "password");
+        String password = credentialCipherService == null
+            ? rawPassword
+            : credentialCipherService.decryptTargetPassword(target, rawPassword);
         return new HdfsTargetSettings(
             text(root, "url"),
             text(root, "username"),
-            text(root, "password"),
+            password,
             driverClassName.isBlank() ? DEFAULT_DRIVER_CLASS : driverClassName.trim(),
             text(root, "driverPath").trim(),
             text(root, "defaultFS"),

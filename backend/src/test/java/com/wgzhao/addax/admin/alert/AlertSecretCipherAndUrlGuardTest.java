@@ -1,11 +1,19 @@
 package com.wgzhao.addax.admin.alert;
 
 import com.wgzhao.addax.admin.exception.ApiException;
+import com.wgzhao.addax.admin.security.SecretCipher;
+import com.wgzhao.addax.admin.security.SecretResourceContext;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,44 +27,48 @@ class AlertSecretCipherAndUrlGuardTest
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AlertUrlGuard urlGuard = new AlertUrlGuard();
 
+    private static final String KEY_A = "kA9mQ8xR2vN7pL5wZ1jH6cF3bY0sD9eA4uG8nP2qX5mW7kT";
+    private static final String KEY_B = "kB4pT7nV3wM9qR6xZ2kJ5dH8cG1fS0aE7yU3bN9vC6mL4jQ";
+
     @Test
-    void secretCipherRoundTripsWithRandomIvAndFallsBackToJwtSecret() throws Exception
+    void secretCipherRoundTripsWithRandomIvAndSupportsLegacyV1ReadOnlyCompatibility() throws Exception
     {
-        AlertSecretCipher primary = new AlertSecretCipher(objectMapper, "primary-alert-key", "jwt-key");
+        SecretCipher primaryCipher = SecretCipher.fromRawKeys(KEY_A, null, "legacy-alert-key", null);
+        AlertSecretCipher primary = new AlertSecretCipher(objectMapper, primaryCipher);
         assertTrue(primary.isConfigured());
 
         JsonNode config = objectMapper.readTree("{\"webhook\":\"https://example.com\",\"token\":\"s3cr3t\"}");
         String first = primary.encrypt(config);
         String second = primary.encrypt(config);
 
-        assertTrue(first.startsWith("v1:"));
+        assertTrue(first.startsWith("enc:v2:" + primaryCipher.getActiveKeyFingerprint() + ":"));
         // Random 12-byte GCM IV ensures identical payloads never produce identical ciphertexts.
         assertNotEquals(first, second);
         assertEquals(config, primary.decrypt(first));
         assertEquals(config, primary.decrypt(second));
 
-        AlertSecretCipher fallback = new AlertSecretCipher(objectMapper, "  ", "jwt-fallback-secret");
-        assertTrue(fallback.isConfigured());
-        String fallbackCipher = fallback.encrypt(config);
-        assertEquals(config, fallback.decrypt(fallbackCipher));
+        // Legacy v1 ciphertext produced under ALERT_SECRET_KEY remains readable for migration.
+        String legacyV1Alert = encryptLegacyV1(objectMapper.writeValueAsString(config), "legacy-alert-key");
+        assertEquals(config, primary.decrypt(legacyV1Alert, SecretResourceContext.of("ALERT_CHANNEL", 1L, "ops")));
+
+        // Legacy v1 ciphertext produced under explicit JWT_SECRET fallback remains readable when ALERT_SECRET_KEY is absent.
+        AlertSecretCipher jwtFallback = new AlertSecretCipher(
+            objectMapper, SecretCipher.fromRawKeys(KEY_A, null, "", "legacy-jwt-secret"));
+        String legacyV1Jwt = encryptLegacyV1(objectMapper.writeValueAsString(config), "legacy-jwt-secret");
+        assertEquals(config, jwtFallback.decrypt(legacyV1Jwt, SecretResourceContext.of("ALERT_CHANNEL", 2L, "ops")));
     }
 
     @Test
-    void secretCipherRejectsMissingKeyWrongKeyMalformedAndTamperedCiphertext() throws Exception
+    void secretCipherRejectsWrongKeyMalformedAndTamperedCiphertext() throws Exception
     {
-        AlertSecretCipher unconfigured = new AlertSecretCipher(objectMapper, "", "");
-        assertFalse(unconfigured.isConfigured());
         JsonNode config = objectMapper.readTree("{\"k\":\"v\"}");
 
-        ApiException noKey = assertThrows(ApiException.class, () -> unconfigured.encrypt(config));
-        assertEquals(500, noKey.getCode());
-
-        AlertSecretCipher writer = new AlertSecretCipher(objectMapper, "key-A", "");
-        AlertSecretCipher wrongReader = new AlertSecretCipher(objectMapper, "key-B", "");
+        AlertSecretCipher writer = new AlertSecretCipher(objectMapper, SecretCipher.fromRawKeys(KEY_A, null, null, null));
+        AlertSecretCipher wrongReader = new AlertSecretCipher(objectMapper, SecretCipher.fromRawKeys(KEY_B, null, null, null));
         String ciphertext = writer.encrypt(config);
 
         assertEquals(500, assertThrows(ApiException.class, () -> wrongReader.decrypt(ciphertext)).getCode());
-        assertEquals(500, assertThrows(ApiException.class, () -> writer.decrypt("v2:abc:def")).getCode());
+        assertEquals(500, assertThrows(ApiException.class, () -> writer.decrypt("enc:v9:deadbeef:abc:def")).getCode());
         assertEquals(500, assertThrows(ApiException.class, () -> writer.decrypt("not-a-valid-envelope")).getCode());
         assertEquals(500, assertThrows(ApiException.class, () -> writer.decrypt(null)).getCode());
 
@@ -64,6 +76,17 @@ class AlertSecretCipherAndUrlGuardTest
         String tampered = ciphertext.substring(0, ciphertext.length() - 2)
             + (ciphertext.endsWith("AA") ? "BB" : "AA");
         assertEquals(500, assertThrows(ApiException.class, () -> writer.decrypt(tampered)).getCode());
+    }
+
+    private static String encryptLegacyV1(String json, String rawKey) throws Exception
+    {
+        byte[] key = MessageDigest.getInstance("SHA-256")
+            .digest(("addax-alert-config:" + rawKey).getBytes(StandardCharsets.UTF_8));
+        byte[] iv = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+        byte[] ct = cipher.doFinal(json.getBytes(StandardCharsets.UTF_8));
+        return "v1:" + Base64.getEncoder().encodeToString(iv) + ":" + Base64.getEncoder().encodeToString(ct);
     }
 
     @Test

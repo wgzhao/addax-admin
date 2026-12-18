@@ -120,17 +120,24 @@ public class AuditSanitizer
         return node;
     }
 
-    private boolean isSensitiveKey(String key)
+    public static boolean isSensitiveKey(String key)
     {
         if (key == null) {
             return false;
         }
         String normalized = key.replace("_", "").replace("-", "").toLowerCase(Locale.ROOT);
+        // Boolean indicator of whether a credential is stored; contains no secret material.
+        if ("hasstoredpassword".equals(normalized)) {
+            return false;
+        }
         return normalized.equals("pass")
             || normalized.equals("pwd")
-            || normalized.equals("token")
+            || normalized.equals("passwd")
+            || normalized.endsWith("token")
             || normalized.endsWith("password")
+            || normalized.endsWith("passwd")
             || normalized.endsWith("secret")
+            || normalized.endsWith("secretkey")
             || normalized.endsWith("credential")
             || normalized.endsWith("privatekey")
             || normalized.endsWith("accesskey")

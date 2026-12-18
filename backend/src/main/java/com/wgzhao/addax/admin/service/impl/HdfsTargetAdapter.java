@@ -17,6 +17,7 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.ColumnService;
@@ -63,6 +64,7 @@ public class HdfsTargetAdapter
     private final ColumnMappingService columnMappingService;
     private final StringRedisTemplate redisTemplate;
     private final HdfsConnectionManager connectionManager;
+    private final CredentialCipherService credentialCipherService;
 
     public HdfsTargetAdapter(
         DictService dictService,
@@ -74,13 +76,15 @@ public class HdfsTargetAdapter
         StringRedisTemplate redisTemplate,
         EtlTargetRepo etlTargetRepo,
         HdfsConnectionManager connectionManager,
-        ObjectMapper objectMapper)
+        ObjectMapper objectMapper,
+        CredentialCipherService credentialCipherService)
     {
         super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
         this.columnService = columnService;
         this.columnMappingService = columnMappingService;
         this.redisTemplate = redisTemplate;
         this.connectionManager = connectionManager;
+        this.credentialCipherService = credentialCipherService;
     }
 
     @Override
@@ -98,7 +102,7 @@ public class HdfsTargetAdapter
     @Override
     public void validateForSave(EtlTarget target)
     {
-        HdfsTargetSettings.from(target, objectMapper).validateForSave(target);
+        HdfsTargetSettings.from(target, objectMapper, credentialCipherService).validateForSave(target);
     }
 
     @Override
@@ -216,7 +220,7 @@ public class HdfsTargetAdapter
 
     private HdfsTargetSettings settingsFor(EtlTarget target)
     {
-        return HdfsTargetSettings.from(target, objectMapper);
+        return HdfsTargetSettings.from(target, objectMapper, credentialCipherService);
     }
 
     private HdfsTargetSettings settingsFor(VwEtlTableWithSource table)

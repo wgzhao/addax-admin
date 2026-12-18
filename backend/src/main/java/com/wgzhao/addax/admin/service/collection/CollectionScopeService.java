@@ -9,6 +9,7 @@ import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -58,6 +59,7 @@ public class CollectionScopeService
     private final EtlSourceRepo sourceRepo;
     private final EtlTargetRepo targetRepo;
     private final SourceAdapterRegistry sourceAdapterRegistry;
+    private final CredentialCipherService credentialCipherService;
     private final Map<String, CachedPolicy> policyCache = new ConcurrentHashMap<>();
 
     private record CachedPolicy(IdentifierPolicy policy, long expiresAt)
@@ -141,7 +143,7 @@ public class CollectionScopeService
         try
         {
             SourceAdapter adapter = sourceAdapterRegistry.resolve(source);
-            SourceRef ref = SourceRef.of(source);
+            SourceRef ref = credentialCipherService.toDecryptedSourceRef(source);
             IdentifierPolicy sourcePolicy = adapter.identifierPolicy(ref, dbName);
             Map<String, Definition> definitions = definitions(
                 source.getId(), target.getId(), targetDbKey, sourcePolicy, targetPolicy);
@@ -508,7 +510,7 @@ public class CollectionScopeService
         try
         {
             policy = sourceAdapterRegistry.resolve(source)
-                .identifierPolicy(SourceRef.of(source), dbName);
+                .identifierPolicy(credentialCipherService.toDecryptedSourceRef(source), dbName);
         }
         catch (RuntimeException e)
         {

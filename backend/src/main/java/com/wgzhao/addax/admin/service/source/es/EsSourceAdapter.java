@@ -9,6 +9,8 @@ import com.wgzhao.addax.admin.dto.TableMetaDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
@@ -56,6 +58,7 @@ public class EsSourceAdapter
     private final EsFilterBuilder filterBuilder;
     private final AddaxPluginLocator pluginLocator;
     private final ObjectMapper objectMapper;
+    private final CredentialCipherService credentialCipherService;
 
     @Override
     public String getType()
@@ -180,9 +183,9 @@ public class EsSourceAdapter
     @Override
     public ObjectNode buildReaderJob(VwEtlTableWithSource table, ReaderJobContext context)
     {
-        SourceRef source = SourceRef.of(table);
+        SourceRef source = credentialCipherService.toDecryptedSourceRef(table);
         EsConnectConfig config = EsConnectConfig.fromSource(source);
-        config.validate(table.getUsername(), table.getPass());
+        config.validate(source.username(), source.password());
 
         List<ColumnMappingService.ResolvedColumnMapping> mappings = context.mappings();
         for (ColumnMappingService.ResolvedColumnMapping mapping : mappings)
@@ -200,7 +203,8 @@ public class EsSourceAdapter
         ObjectNode parameter = root.putObject("parameter");
         parameter.put("endpoint", config.readerEndpoint());
         parameter.put("accessId", table.getUsername() == null ? "" : table.getUsername());
-        parameter.put("accessKey", table.getPass() == null ? "" : table.getPass());
+        // Persisted templates keep only the placeholder; real access keys are injected via JSON AST.
+        parameter.put("accessKey", JobCredentialInjector.SOURCE_PASSWORD_PLACEHOLDER);
         parameter.put("index", table.getSourceTable());
         parameter.put("searchType", config.searchType());
         parameter.put("scroll", config.scroll());

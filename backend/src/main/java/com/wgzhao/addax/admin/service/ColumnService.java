@@ -12,6 +12,7 @@ import com.wgzhao.addax.admin.dto.SourceFieldMeta;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.repository.EtlColumnRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
 import com.wgzhao.addax.admin.service.source.ColumnTypeMapping;
 import com.wgzhao.addax.admin.service.source.SchemaMode;
@@ -53,6 +54,7 @@ public class ColumnService
     private final SchemaChangeLogService schemaChangeLogService;
     private final AlertService alertService;
     private final ObjectMapper objectMapper;
+    private final CredentialCipherService credentialCipherService;
 
     // Shared with TableService: a transient source outage must not be handled like a schema failure.
     public static final int UPDATE_NO_CHANGE = 0;
@@ -498,7 +500,7 @@ public class ColumnService
     private List<EtlColumn> discoverColumns(VwEtlTableWithSource etlTable)
     {
         SourceAdapter adapter = sourceAdapterRegistry.resolve(etlTable);
-        SourceSchema schema = adapter.inspectSchema(SourceRef.of(etlTable), etlTable.getSourceDb(),
+        SourceSchema schema = adapter.inspectSchema(credentialCipherService.toDecryptedSourceRef(etlTable), etlTable.getSourceDb(),
             etlTable.getSourceTable(), SchemaMode.COLUMN_REFRESH);
         TargetFamily family = targetFamily(etlTable.getTargetWriterTemplateKey(), etlTable.getTargetType());
         DbType targetDialect = DbType.fromValue(etlTable.getTargetType()).orElse(null);

@@ -6,6 +6,7 @@ import com.wgzhao.addax.admin.event.SourceUpdatedEvent;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
 import com.wgzhao.addax.admin.scheduler.CollectionScheduler;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -56,6 +57,8 @@ public class SourceService
     private final SourceAdapterRegistry sourceAdapterRegistry;
 
     private final CollectionScopeService collectionScopeService;
+
+    private final CredentialCipherService credentialCipherService;
 
     /**
      * 根据ID获取数据源对象
@@ -115,10 +118,22 @@ public class SourceService
 
         // Compare the connection fields individually: concatenating them lets a value boundary shift
         // hide a real change (url "ab" + user "c" equals url "a" + user "bc"), which would skip the
-        // job-template refresh.
+        // job-template refresh. Password changes no longer need template re-rendering because
+        // persisted templates store placeholders, but comparing semantically keeps audit/event behavior clean.
+        boolean passwordChanged = !Objects.equals(existing.getPass(), etlSource.getPass());
+        if (passwordChanged && existing.getPass() != null && etlSource.getPass() != null) {
+            try {
+                passwordChanged = !Objects.equals(
+                    credentialCipherService.decryptSourcePassword(existing),
+                    credentialCipherService.decryptSourcePassword(etlSource));
+            }
+            catch (RuntimeException ignored) {
+                // Treat an unreadable previous ciphertext being overwritten as a password change.
+            }
+        }
         boolean connectionChanged = !Objects.equals(existing.getUrl(), etlSource.getUrl())
             || !Objects.equals(existing.getUsername(), etlSource.getUsername())
-            || !Objects.equals(existing.getPass(), etlSource.getPass())
+            || passwordChanged
             // Structured connection options live in connect_config for non-JDBC engines; a change there
             // must refresh job templates even when the display URL is unchanged.
             || !Objects.equals(existing.getConnectConfig(), etlSource.getConnectConfig());
@@ -236,7 +251,8 @@ public class SourceService
         try
         {
             List<TableMetaDto> result = new ArrayList<>();
-            for (TableMetaDto meta : sourceAdapterRegistry.resolve(source).listTables(SourceRef.of(source), dbName))
+            for (TableMetaDto meta : sourceAdapterRegistry.resolve(source)
+                .listTables(credentialCipherService.toDecryptedSourceRef(source), dbName))
             {
                 if (!isCollected(existsSet, meta.name()))
                 {

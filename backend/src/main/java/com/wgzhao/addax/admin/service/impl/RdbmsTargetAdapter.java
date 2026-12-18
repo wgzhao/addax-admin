@@ -13,6 +13,7 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
@@ -67,6 +68,7 @@ public class RdbmsTargetAdapter
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
     private final JdbcConnectionManager jdbcConnectionManager;
+    private final CredentialCipherService credentialCipherService;
 
     public RdbmsTargetAdapter(
         EtlTargetRepo etlTargetRepo,
@@ -79,7 +81,8 @@ public class RdbmsTargetAdapter
         RdbmsWriterPlugins rdbmsWriterPlugins,
         SourceAdapterRegistry sourceAdapterRegistry,
         JdbcTargetSupport jdbcTargetSupport,
-        JdbcConnectionManager jdbcConnectionManager)
+        JdbcConnectionManager jdbcConnectionManager,
+        CredentialCipherService credentialCipherService)
     {
         super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
         this.columnMappingService = columnMappingService;
@@ -87,6 +90,7 @@ public class RdbmsTargetAdapter
         this.sourceAdapterRegistry = sourceAdapterRegistry;
         this.jdbcTargetSupport = jdbcTargetSupport;
         this.jdbcConnectionManager = jdbcConnectionManager;
+        this.credentialCipherService = credentialCipherService;
     }
 
     @Override
@@ -104,7 +108,7 @@ public class RdbmsTargetAdapter
     @Override
     public void validateForSave(EtlTarget target)
     {
-        DbType dialect = getDbType(parseDbConnect(target).url());
+        DbType dialect = getDbType(jdbcTargetSupport.requireTargetConnection(target).url());
         if (!rdbmsWriterPlugins.isSupported(dialect))
         {
             throw new ApiException(400, "Unsupported target dialect '"
@@ -119,7 +123,7 @@ public class RdbmsTargetAdapter
     public void testConnection(EtlTarget target)
     {
         validateForSave(target);
-        DbConnectDto connect = parseDbConnect(target);
+        ConnectInfo connect = jdbcTargetSupport.requireTargetConnection(target);
         if (!DbUtil.testConnection(connect.url(), connect.username(), connect.password()))
         {
             throw new ApiException(400, "Failed to connect target");
@@ -130,39 +134,6 @@ public class RdbmsTargetAdapter
     public boolean hasDateDimension(VwEtlTableWithSource table)
     {
         return table != null && normalizeColumn(table.getRdbmsBusinessDateColumn()) != null;
-    }
-
-    private DbConnectDto parseDbConnect(EtlTarget target)
-    {
-        String config = target == null ? null : target.getConnectConfig();
-        if (config == null || config.isBlank())
-        {
-            throw new ApiException(400, "connectConfig is required");
-        }
-        try
-        {
-            JsonNode node = objectMapper.readTree(config);
-            String url = text(node, "url");
-            if (url == null || url.isBlank())
-            {
-                throw new ApiException(400, "connectConfig.url is required");
-            }
-            return new DbConnectDto(url, text(node, "username"), text(node, "password"), null);
-        }
-        catch (ApiException e)
-        {
-            throw e;
-        }
-        catch (Exception e)
-        {
-            throw new ApiException(400, "Invalid connectConfig JSON");
-        }
-    }
-
-    private String text(JsonNode node, String key)
-    {
-        JsonNode value = node.get(key);
-        return value == null || value.isNull() ? "" : value.asText();
     }
 
     @Override
@@ -716,7 +687,7 @@ public class RdbmsTargetAdapter
         {
             // Never open a JDBC connection for a mongodb:// URL. The adapter owns the source metadata;
             // only the portable type/PK hints cross the boundary.
-            SourceTableHints hints = sourceAdapter.tableHints(SourceRef.of(etlTable),
+            SourceTableHints hints = sourceAdapter.tableHints(credentialCipherService.toDecryptedSourceRef(etlTable),
                 etlTable.getSourceDb(), etlTable.getSourceTable());
             return new SourceMeta(Map.of(), hints.notNull(), hints.primaryKeys());
         }
@@ -730,7 +701,8 @@ public class RdbmsTargetAdapter
         boolean verbatim = targetDialect == DbType.MYSQL && sourceDialect == DbType.MYSQL && etlTable.getSourceDb() != null;
         String sql = "select column_name, column_type, is_nullable from information_schema.columns "
             + "where table_schema = ? and table_name = ?";
-        try (Connection c = jdbcConnectionManager.open(etlTable.getUrl(), etlTable.getUsername(), etlTable.getPass()))
+        try (Connection c = jdbcConnectionManager.open(
+            etlTable.getUrl(), etlTable.getUsername(), credentialCipherService.decryptSourcePassword(etlTable)))
         {
             if (c == null)
             {
