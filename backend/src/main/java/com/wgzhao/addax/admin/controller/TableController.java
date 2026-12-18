@@ -2,6 +2,7 @@ package com.wgzhao.addax.admin.controller;
 
 import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.common.SchemaManagementMode;
+import com.wgzhao.addax.admin.dto.AddaxJobView;
 import com.wgzhao.addax.admin.dto.BatchTableStatusDto;
 import com.wgzhao.addax.admin.dto.CollectionSchemaPreview;
 import com.wgzhao.addax.admin.dto.CollectionSchemaPreviewRequest;
@@ -143,6 +144,9 @@ public class TableController
             }
         }
 
+        if (Boolean.TRUE.equals(request.getHasLegacyPluginSecret())) {
+            authzService.requireAdmin();
+        }
         TableListCriteria criteria = new TableListCriteria(
             page,
             pageSize,
@@ -164,7 +168,8 @@ public class TableController
             request.getEndTimeFrom(), request.getEndTimeTo(),
             request.getCreatedFrom(), request.getCreatedTo(),
             request.getUpdatedFrom(), request.getUpdatedTo(),
-            request.getSortField(), request.getSortOrder());
+            request.getSortField(), request.getSortOrder(),
+            request.getHasLegacyPluginSecret());
 
         Page<VwEtlTableWithSource> result =
             tableService.findTables(criteria, authzService.readableSourceIds());
@@ -637,27 +642,23 @@ public class TableController
     }
 
     /**
-     * Returns the job JSON the latest execution actually used. The cached template is a fallback
-     * only for a table that has never executed; once a table has run, a missing snapshot is
-     * reported instead of showing a template that may belong to another period.
+     * Returns the redacted job snapshot of the latest execution ({@code kind="snapshot"}), or
+     * resolves/renders a placeholder-only collection template ({@code kind="template"}) when the
+     * table has never executed yet. Never emits plaintext credentials.
      */
     @GetMapping("/{tableId}/addax-job")
-    public ResponseEntity<String> getAddaxJob(@PathVariable long tableId)
+    public ResponseEntity<AddaxJobView> getAddaxJob(@PathVariable long tableId)
     {
         authzService.requireTableOperate(tableId);
-        // The job carries connection credentials, so this endpoint stays operate-gated even though
-        // the execution list it complements is readable by every role.
-        String job = executionService.latestJobSnapshot(tableId).orElse(null);
-        if (job == null || job.isEmpty()) {
-            if (executionService.hasExecutions(tableId)) {
-                return ResponseEntity.status(404).body("The latest execution has no job snapshot");
-            }
-            job = jobContentService.getJobContent(tableId);
+        String snapshot = executionService.latestJobSnapshot(tableId).orElse(null);
+        if (snapshot != null && !snapshot.isEmpty()) {
+            return ResponseEntity.ok(AddaxJobView.snapshot(snapshot));
         }
-        if (job == null || job.isEmpty()) {
-            return ResponseEntity.badRequest().body("No job content found for the given table ID");
+        if (executionService.hasExecutions(tableId)) {
+            throw new ApiException(404, "The latest execution has no job snapshot");
         }
-        return ResponseEntity.ok(job);
+        String template = jobContentService.resolveOrRenderPlaceholderTemplate(tableId);
+        return ResponseEntity.ok(AddaxJobView.template(template));
     }
 
     private String getCurrentUsername()

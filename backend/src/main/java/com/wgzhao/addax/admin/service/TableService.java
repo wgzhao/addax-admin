@@ -16,6 +16,8 @@ import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
+import com.wgzhao.addax.admin.security.SecretMigrationService;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import jakarta.persistence.EntityManager;
 import com.wgzhao.addax.admin.service.target.TargetAdapterRegistry;
@@ -69,6 +71,8 @@ public class TableService
     private final TargetContractService targetContractService;
     private final CollectionScopeService collectionScopeService;
     private final FailureRecorder failureRecorder;
+    private final PluginConfigSecretValidator pluginConfigSecretValidator;
+    private final SecretMigrationService secretMigrationService;
 
     /**
      * Columns the collection-table list may sort by. Sorting straight from a request parameter let
@@ -555,8 +559,15 @@ public class TableService
         if (allowedSourceIds != null && allowedSourceIds.isEmpty()) {
             return Page.empty(pageable);
         }
+        Collection<Long> restrictTableIds = null;
+        if (Boolean.TRUE.equals(criteria.hasLegacyPluginSecret())) {
+            restrictTableIds = secretMigrationService.findLegacyPluginSecretTableIds();
+            if (restrictTableIds.isEmpty()) {
+                return Page.empty(pageable);
+            }
+        }
         return vwEtlTableWithSourceRepo.findAll(
-            TableSpecifications.byCriteria(criteria, allowedSourceIds), pageable);
+            TableSpecifications.byCriteria(criteria, allowedSourceIds, restrictTableIds), pageable);
     }
 
     /**
@@ -903,6 +914,7 @@ public class TableService
     @Transactional
     public EtlTable createTable(EtlTable etl, CollectionScopeService.RouteSnapshot snapshot)
     {
+        pluginConfigSecretValidator.validateForSave(etl.getReaderPluginConfig(), etl.getWriterPluginConfig());
         CollectionScopeService.RouteSnapshot effective = snapshot != null
             ? snapshot
             : collectionScopeService.snapshotRoutes(
@@ -916,6 +928,7 @@ public class TableService
     @Transactional
     public EtlTable updateTable(EtlTable etl, String username)
     {
+        pluginConfigSecretValidator.validateForSave(etl.getReaderPluginConfig(), etl.getWriterPluginConfig());
         EtlTable existing = etlTableRepo.findById(etl.getId())
             .orElseThrow(() -> new ApiException(404, "Table not found"));
         // Keep omitted route fields from silently moving the definition to the default target.
@@ -973,6 +986,7 @@ public class TableService
             .toList();
         CollectionScopeService.RouteSnapshot snapshot = collectionScopeService.snapshotRoutes(sids);
         for (EtlTable table : tables) {
+            pluginConfigSecretValidator.validateForSave(table.getReaderPluginConfig(), table.getWriterPluginConfig());
             collectionScopeService.assertCreatable(table, snapshot);
         }
         return etlTableRepo.saveAll(tables);

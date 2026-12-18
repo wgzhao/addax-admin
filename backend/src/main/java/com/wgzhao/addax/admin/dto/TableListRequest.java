@@ -52,4 +52,6 @@ public class TableListRequest
     private String lifecycle;
     private String sortField;
     private String sortOrder;
+    /** Admin-only filter returning tables with sensitive keys in reader/writer plugin config. */
+    private Boolean hasLegacyPluginSecret;
 }

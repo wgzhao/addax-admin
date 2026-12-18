@@ -46,8 +46,9 @@ public class SecurityConfiguration
                 .requestMatchers("/addax/**").permitAll()
                 .requestMatchers("/log/job-report")
                 .permitAll()
-                // 只读接口：登录即可
+                // 只读接口：登录即可；admin 专属只读接口必须配置在宽泛 GET /** 之前（first-match-wins）
                 .requestMatchers(HttpMethod.GET, "/audit-events", "/audit-events/**").hasAuthority("admin")
+                .requestMatchers(HttpMethod.GET, "/system/encryption-status").hasAuthority("admin")
                 .requestMatchers(HttpMethod.GET, "/**").authenticated()
                 // 自助写操作：不能落到下面的 admin-only 规则里
                 .requestMatchers(HttpMethod.POST,

@@ -8,6 +8,7 @@ import com.wgzhao.addax.admin.dto.TableMetaDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.common.CalendarType;
 import com.wgzhao.addax.admin.model.EtlSource;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.SourceService;
 import com.wgzhao.addax.admin.service.SystemConfigService;
@@ -58,6 +59,7 @@ public class SourceController
     private final AuditRecorder auditRecorder;
     private final CollectionScopeService collectionScopeService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
+    private final CredentialCipherService credentialCipherService;
 
     /**
      * 查询所有数据源
@@ -109,6 +111,7 @@ public class SourceController
         validateStartAt(etlSource.getStartAt());
         validateInsightConfig(etlSource.getInsightConfig());
         etlSource.setCalendar(normalizeCalendar(etlSource.getCalendar()));
+        etlSource.setPass(credentialCipherService.resolvePasswordForSourceCreate(etlSource.getPass()));
         EtlSource saved = sourceService.create(etlSource);
         auditRecorder.success("SOURCE_CREATED", "CONFIG", "WARNING", "ETL_SOURCE",
             saved.getId(), saved.getName(), null, saved);
@@ -132,10 +135,9 @@ public class SourceController
         }
         EtlSource existing = sourceService.findById(id).orElseThrow(() -> new ApiException(404, "Source not found"));
         java.util.Map<String, Object> before = sourceSnapshot(existing);
-        // Sentinel means the client didn't change the password — keep the stored one.
-        if (EtlSource.PASS_SENTINEL.equals(etlSource.getPass())) {
-            etlSource.setPass(existing.getPass());
-        }
+        CredentialCipherService.PasswordResolution passwordResolution =
+            credentialCipherService.resolvePasswordForSourceUpdate(existing, etlSource);
+        etlSource.setPass(passwordResolution.persistedValue());
         // 校验采集时间与切日时间的距离，更新时如果不满足规则则直接失败并返回提示
         validateStartAt(etlSource.getStartAt());
         validateInsightConfig(etlSource.getInsightConfig());
@@ -144,8 +146,9 @@ public class SourceController
         // so merge() updates the managed instance `existing` points at and a later comparison would
         // always look unchanged.
         boolean connectionConfigChanged = !java.util.Objects.equals(existing.getUrl(), etlSource.getUrl())
-            || !java.util.Objects.equals(existing.getUsername(), etlSource.getUsername());
-        boolean passwordChanged = !java.util.Objects.equals(existing.getPass(), etlSource.getPass());
+            || !java.util.Objects.equals(existing.getUsername(), etlSource.getUsername())
+            || !java.util.Objects.equals(existing.getConnectConfig(), etlSource.getConnectConfig());
+        boolean passwordChanged = passwordResolution.passwordChanged();
         sourceService.save(etlSource);
         // Explicit flag: the before/after snapshots redact the password, so a password rotation is
         // otherwise indistinguishable from an unchanged credential in the audit row.
@@ -238,15 +241,16 @@ public class SourceController
             // A source-less test is the add-source form; only admins may create sources.
             authzService.requireAdmin();
         }
-        String password = payload.password();
-        // Sentinel means the client didn't supply a new password — resolve from DB.
-        if (EtlSource.PASS_SENTINEL.equals(password) && payload.sourceId() != null) {
-            EtlSource source = sourceService.getSource(payload.sourceId());
-            if (source == null) {
+        EtlSource existing = null;
+        if (payload.sourceId() != null) {
+            existing = sourceService.getSource(payload.sourceId());
+            if (existing == null) {
                 throw new ApiException(404, "Source not found");
             }
-            password = source.getPass();
         }
+        SourceRef incomingRef = new SourceRef(payload.sourceId(), payload.dbType(), payload.url(),
+            payload.username(), payload.password(), payload.connectConfig());
+        String password = credentialCipherService.resolvePasswordForSourceTestConnect(existing, incomingRef);
         SourceRef ref = new SourceRef(payload.sourceId(), payload.dbType(), payload.url(),
             payload.username(), password, payload.connectConfig());
         SourceAdapter adapter = sourceAdapterRegistry.resolve(ref);
@@ -277,7 +281,8 @@ public class SourceController
         }
         try
         {
-            return ResponseEntity.ok(sourceAdapterRegistry.resolve(source).listNamespaces(SourceRef.of(source)));
+            return ResponseEntity.ok(sourceAdapterRegistry.resolve(source)
+                .listNamespaces(credentialCipherService.toDecryptedSourceRef(source)));
         }
         catch (SourceAccessException e)
         {
