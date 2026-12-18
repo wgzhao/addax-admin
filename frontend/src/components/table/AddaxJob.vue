@@ -108,7 +108,7 @@
       return '最近一次执行的不可变脱敏快照，所有敏感键均已替换为 [REDACTED]，不可直接执行，仅供排障与审计。';
     }
     if (jobKind.value === 'template') {
-      return '该表尚未执行过，当前展示的是采集任务模板，密码位置保留 ${__ADDAX_SOURCE_PASSWORD__} / ${__ADDAX_TARGET_PASSWORD__} 占位符；手工执行前请替换为实际密码。';
+      return '当前展示按需生成的采集任务模板（该表暂无执行快照）；密码位置保留 ${__ADDAX_SOURCE_PASSWORD__} / ${__ADDAX_TARGET_PASSWORD__} 占位符，手工执行前请替换为实际密码。';
     }
     return '展示最近一次执行快照或仅含占位符的采集任务配置模板。';
   });

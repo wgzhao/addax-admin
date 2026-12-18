@@ -1,6 +1,8 @@
 package com.wgzhao.addax.admin.service;
 
 import com.wgzhao.addax.admin.common.TargetFamily;
+import com.wgzhao.addax.admin.exception.ApiException;
+import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.model.EtlJob;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
@@ -38,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -227,6 +230,58 @@ class JobContentServiceSecurityTest
         assertFalse(ex.getMessage().contains("StaleOtherPass!9"));
         assertFalse(ex.getMessage().contains("RealSrcPass!1"));
         verify(jobRepo, never()).save(any(EtlJob.class));
+    }
+
+    @Test
+    void resolveOrRenderPlaceholderTemplateReturnsChineseActionableErrorsForAllFailurePaths()
+    {
+        // 1. Missing table -> 404 Chinese message.
+        when(vwRepo.findById(404L)).thenReturn(Optional.empty());
+        ApiException missingEx = assertThrows(
+            ApiException.class, () -> jobContentService.resolveOrRenderPlaceholderTemplate(404L));
+        assertEquals(404, missingEx.getCode());
+        assertEquals("采集表不存在", missingEx.getMessage());
+
+        // 2. IncrementalPositionUnavailableException -> uniform Chinese 400 message without leaking raw exception text.
+        VwEtlTableWithSource incBroken = baseTable(400L);
+        incBroken.setWriterPluginConfig(objectMapper.createObjectNode().put("password", "trigger-lookup"));
+        when(vwRepo.findById(400L)).thenReturn(Optional.of(incBroken));
+        when(jobRepo.findById(400L)).thenReturn(Optional.empty());
+        doThrow(new IncrementalPositionUnavailableException("raw English incremental error", null))
+            .when(etlTargetRepo).findById(anyLong());
+
+        ApiException incEx = assertThrows(
+            ApiException.class, () -> jobContentService.resolveOrRenderPlaceholderTemplate(400L));
+        assertEquals(400, incEx.getCode());
+        assertEquals("目标端增量位点不可用，请检查目标端连接或按业务日期补采", incEx.getMessage());
+        assertFalse(incEx.getMessage().contains("raw English"));
+
+        // 3. Pure English technical RuntimeException -> Chinese fallback, never exposing raw English text.
+        VwEtlTableWithSource broken = baseTable(500L);
+        broken.setWriterPluginConfig(objectMapper.createObjectNode().put("password", "trigger-lookup"));
+        when(vwRepo.findById(500L)).thenReturn(Optional.of(broken));
+        when(jobRepo.findById(500L)).thenReturn(Optional.empty());
+        doThrow(new IllegalStateException("raw technical NPE detail"))
+            .when(etlTargetRepo).findById(anyLong());
+
+        ApiException renderEx = assertThrows(
+            ApiException.class, () -> jobContentService.resolveOrRenderPlaceholderTemplate(500L));
+        assertEquals(500, renderEx.getCode());
+        assertEquals("生成采集任务模板失败：请检查采集源、目标端连接及作业模板配置后重试", renderEx.getMessage());
+        assertFalse(renderEx.getMessage().contains("raw technical NPE detail"));
+
+        // 4. Chinese RuntimeException summary is preserved with Chinese prefix.
+        VwEtlTableWithSource cnBroken = baseTable(501L);
+        cnBroken.setWriterPluginConfig(objectMapper.createObjectNode().put("password", "trigger-lookup"));
+        when(vwRepo.findById(501L)).thenReturn(Optional.of(cnBroken));
+        when(jobRepo.findById(501L)).thenReturn(Optional.empty());
+        doThrow(new IllegalStateException("目标端未配置有效写入模板"))
+            .when(etlTargetRepo).findById(anyLong());
+
+        ApiException cnEx = assertThrows(
+            ApiException.class, () -> jobContentService.resolveOrRenderPlaceholderTemplate(501L));
+        assertEquals(500, cnEx.getCode());
+        assertEquals("生成采集任务模板失败：目标端未配置有效写入模板", cnEx.getMessage());
     }
 
     private static VwEtlTableWithSource baseTable(long tid)

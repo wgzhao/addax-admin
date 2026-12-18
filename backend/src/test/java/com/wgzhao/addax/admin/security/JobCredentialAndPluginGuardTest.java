@@ -261,14 +261,15 @@ class JobCredentialAndPluginGuardTest
             null, authz, null, null, null, null, null, null, null, null, null, null,
             jobContentService, null, execService, null);
 
+        // 1. Table with at least one non-blank snapshot returns kind="snapshot".
         when(execService.latestJobSnapshot(1L)).thenReturn(Optional.of("{\"job\":{\"snapshot\":true}}"));
         AddaxJobView snapResp = controller.getAddaxJob(1L).getBody();
         assertNotNull(snapResp);
         assertEquals(AddaxJobView.KIND_SNAPSHOT, snapResp.kind());
         assertEquals("{\"job\":{\"snapshot\":true}}", snapResp.job());
 
+        // 2. Table with no snapshot at all (never executed OR legacy executions without snapshots) falls back to template.
         when(execService.latestJobSnapshot(2L)).thenReturn(Optional.empty());
-        when(execService.hasExecutions(2L)).thenReturn(false);
         when(jobContentService.resolveOrRenderPlaceholderTemplate(2L))
             .thenReturn("{\"job\":{\"template\":true}}");
         AddaxJobView tplResp = controller.getAddaxJob(2L).getBody();
@@ -276,9 +277,59 @@ class JobCredentialAndPluginGuardTest
         assertEquals(AddaxJobView.KIND_TEMPLATE, tplResp.kind());
         assertEquals("{\"job\":{\"template\":true}}", tplResp.job());
 
+        // 3. Render failure (e.g. legacy plugin secret conflict) surfaces Chinese actionable error with key path.
         when(execService.latestJobSnapshot(3L)).thenReturn(Optional.empty());
-        when(execService.hasExecutions(3L)).thenReturn(true);
-        assertEquals(404, assertThrows(ApiException.class, () -> controller.getAddaxJob(3L)).getCode());
+        when(jobContentService.resolveOrRenderPlaceholderTemplate(3L))
+            .thenThrow(new PluginSecretConflictException(
+                3L, "src.t3 -> ods.t3", List.of("reader_plugin_config.password")));
+        ApiException conflictEx = assertThrows(ApiException.class, () -> controller.getAddaxJob(3L));
+        assertEquals(400, conflictEx.getCode());
+        assertTrue(conflictEx.getMessage().contains("reader_plugin_config.password"));
+
+        // 4. Incremental position unavailable and missing table surface Chinese actionable errors.
+        when(execService.latestJobSnapshot(4L)).thenReturn(Optional.empty());
+        when(jobContentService.resolveOrRenderPlaceholderTemplate(4L))
+            .thenThrow(new ApiException(400, "目标端增量位点不可用，请检查目标端连接或按业务日期补采"));
+        ApiException incEx = assertThrows(ApiException.class, () -> controller.getAddaxJob(4L));
+        assertEquals(400, incEx.getCode());
+        assertEquals("目标端增量位点不可用，请检查目标端连接或按业务日期补采", incEx.getMessage());
+
+        when(execService.latestJobSnapshot(5L)).thenReturn(Optional.empty());
+        when(jobContentService.resolveOrRenderPlaceholderTemplate(5L))
+            .thenThrow(new ApiException(404, "采集表不存在"));
+        ApiException notFoundEx = assertThrows(ApiException.class, () -> controller.getAddaxJob(5L));
+        assertEquals(404, notFoundEx.getCode());
+        assertEquals("采集表不存在", notFoundEx.getMessage());
+
+        // 5. Per-execution job endpoint returns Chinese 404 when that execution has no snapshot.
+        when(execService.jobSnapshot(1L, 99L)).thenReturn(Optional.empty());
+        var execJobResp = controller.getExecutionJob(1L, 99L);
+        assertEquals(404, execJobResp.getStatusCode().value());
+        assertEquals("该次执行没有保存任务快照", execJobResp.getBody());
+    }
+
+    @Test
+    void latestJobSnapshotInspectsOnlyMostRecentExecutionSoStaleSnapshotsNeverMaskNewFailures()
+    {
+        EtlExecutionRepo repo = mock(EtlExecutionRepo.class);
+        EtlExecutionService execService = new EtlExecutionService(
+            repo, mock(ColumnMappingService.class), objectMapper, injector);
+
+        EtlExecution withSnapshot = new EtlExecution();
+        withSnapshot.setJobSnapshot("{\"job\":{\"ok\":true}}");
+        when(repo.findTop1ByTidOrderByStartedAtDescIdDesc(84L)).thenReturn(Optional.of(withSnapshot));
+        assertEquals(Optional.of("{\"job\":{\"ok\":true}}"), execService.latestJobSnapshot(84L));
+
+        // Latest execution lacks a snapshot (e.g. pre-upgrade row or template-stage failure) -> Optional.empty().
+        EtlExecution withoutSnapshot = new EtlExecution();
+        withoutSnapshot.setJobSnapshot(null);
+        when(repo.findTop1ByTidOrderByStartedAtDescIdDesc(85L)).thenReturn(Optional.of(withoutSnapshot));
+        assertEquals(Optional.empty(), execService.latestJobSnapshot(85L));
+
+        EtlExecution blankSnapshot = new EtlExecution();
+        blankSnapshot.setJobSnapshot("   ");
+        when(repo.findTop1ByTidOrderByStartedAtDescIdDesc(86L)).thenReturn(Optional.of(blankSnapshot));
+        assertEquals(Optional.empty(), execService.latestJobSnapshot(86L));
     }
 
     @Test

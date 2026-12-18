@@ -21,6 +21,7 @@ import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
 import com.wgzhao.addax.admin.security.PluginSecretConflictException;
+import com.wgzhao.addax.admin.security.SecretCryptoException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -123,10 +124,15 @@ public class JobContentService
      * Used by {@code GET /tables/{id}/addax-job} when a table has never executed yet (e.g. right
      * after V0013 purged legacy plaintext caches).
      */
+    private static final String DEFAULT_RENDER_FAILURE_MSG =
+        "生成采集任务模板失败：请检查采集源、目标端连接及作业模板配置后重试";
+    private static final String INCREMENTAL_POSITION_UNAVAILABLE_MSG =
+        "目标端增量位点不可用，请检查目标端连接或按业务日期补采";
+
     public String resolveOrRenderPlaceholderTemplate(long tid)
     {
         VwEtlTableWithSource etlTable = vwEtlTableWithSourceRepo.findById(tid)
-            .orElseThrow(() -> new ApiException(404, "Table not found"));
+            .orElseThrow(() -> new ApiException(404, "采集表不存在"));
         LocalDateTime clock = LocalDateTime.now();
         RunDateContext context = calendarService.contextForTable(
             etlTable.getCalendar(), clock.toLocalDate(), clock.toLocalTime());
@@ -139,17 +145,43 @@ public class JobContentService
         try {
             return buildJob(etlTable, context, clock, null, true);
         }
-        catch (ApiException ex) {
+        catch (PluginSecretConflictException | SecretCryptoException ex) {
             throw ex;
         }
+        catch (ApiException ex) {
+            if (containsChinese(ex.getMessage())) {
+                throw ex;
+            }
+            log.warn("Failed to render placeholder job template for tid={} (code={}): {}",
+                tid, ex.getCode(), ex.getMessage());
+            throw new ApiException(ex.getCode(), DEFAULT_RENDER_FAILURE_MSG);
+        }
         catch (IncrementalPositionUnavailableException ex) {
-            throw new ApiException(400, ex.getMessage());
+            log.warn("Incremental position unavailable while rendering placeholder template for tid={}: {}",
+                tid, ex.getMessage());
+            throw new ApiException(400, INCREMENTAL_POSITION_UNAVAILABLE_MSG);
         }
         catch (RuntimeException ex) {
-            String msg = ex.getMessage() == null || ex.getMessage().isBlank()
-                ? "按需生成采集任务模板失败" : ex.getMessage();
-            throw new ApiException(500, "生成采集任务模板失败: " + msg);
+            log.warn("Failed to render placeholder job template for tid={}", tid, ex);
+            if (containsChinese(ex.getMessage())) {
+                throw new ApiException(500, "生成采集任务模板失败：" + ex.getMessage().trim());
+            }
+            throw new ApiException(500, DEFAULT_RENDER_FAILURE_MSG);
         }
+    }
+
+    private static boolean containsChinese(String text)
+    {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            Character.UnicodeScript script = Character.UnicodeScript.of(text.charAt(i));
+            if (script == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String buildJob(VwEtlTableWithSource etlTable, RunDateContext context, LocalDateTime clock,

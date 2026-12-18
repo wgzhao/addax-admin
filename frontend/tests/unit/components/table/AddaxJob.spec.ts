@@ -106,6 +106,9 @@ describe('AddaxJob', () => {
     const text = wrapper.text();
     expect(text).toContain('采集任务配置（模板）');
     expect(text).toContain('任务模板 · 含占位符');
+    expect(text).toContain(
+      '当前展示按需生成的采集任务模板（该表暂无执行快照）；密码位置保留 ${__ADDAX_SOURCE_PASSWORD__} / ${__ADDAX_TARGET_PASSWORD__} 占位符，手工执行前请替换为实际密码。'
+    );
     expect(text).toContain(FIXED_SECURITY_BANNER);
     expect(text).not.toContain('导出');
     expect(text).not.toContain('下载');
@@ -119,5 +122,27 @@ describe('AddaxJob', () => {
     expect(copied).toContain('${__ADDAX_SOURCE_PASSWORD__}');
     expect(copied).toContain('${__ADDAX_TARGET_PASSWORD__}');
     expect(copied).not.toContain('TopSecret');
+  });
+
+  it('surfaces backend Chinese actionable error message cleanly when loading fails', async () => {
+    const backendMsg =
+      '检测到历史插件配置包含与源/目标端密码不一致的敏感键 [reader_plugin_config.password]，请清除后重新保存。';
+    vi.mocked(tableService.fetchAddaxJob).mockRejectedValue(new Error(backendMsg));
+
+    const wrapper = mountWithVuetify(AddaxJob, {
+      global: {
+        stubs: {
+          JsonCode: {
+            props: ['content'],
+            template: '<pre class="json-code-stub">{{ content }}</pre>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain('配置加载失败');
+    expect(text).toContain(backendMsg);
   });
 });

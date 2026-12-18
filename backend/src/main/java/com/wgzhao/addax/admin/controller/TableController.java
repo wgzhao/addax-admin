@@ -302,7 +302,7 @@ public class TableController
         authzService.requireTableOperate(tableId);
         return executionService.jobSnapshot(tableId, executionId)
             .map(ResponseEntity::ok)
-            .orElseGet(() -> ResponseEntity.status(404).body("No job snapshot for this execution"));
+            .orElseGet(() -> ResponseEntity.status(404).body("该次执行没有保存任务快照"));
     }
 
     /**
@@ -642,9 +642,9 @@ public class TableController
     }
 
     /**
-     * Returns the redacted job snapshot of the latest execution ({@code kind="snapshot"}), or
-     * resolves/renders a placeholder-only collection template ({@code kind="template"}) when the
-     * table has never executed yet. Never emits plaintext credentials.
+     * Returns the latest available redacted job snapshot ({@code kind="snapshot"}), or falls back
+     * to resolving/rendering a placeholder-only collection template ({@code kind="template"}) when
+     * no execution has stored a snapshot yet. Never emits plaintext credentials.
      */
     @GetMapping("/{tableId}/addax-job")
     public ResponseEntity<AddaxJobView> getAddaxJob(@PathVariable long tableId)
@@ -653,9 +653,6 @@ public class TableController
         String snapshot = executionService.latestJobSnapshot(tableId).orElse(null);
         if (snapshot != null && !snapshot.isEmpty()) {
             return ResponseEntity.ok(AddaxJobView.snapshot(snapshot));
-        }
-        if (executionService.hasExecutions(tableId)) {
-            throw new ApiException(404, "The latest execution has no job snapshot");
         }
         String template = jobContentService.resolveOrRenderPlaceholderTemplate(tableId);
         return ResponseEntity.ok(AddaxJobView.template(template));

@@ -128,8 +128,9 @@ public class EtlExecutionService
     }
 
     /**
-     * Exact job JSON of the most recent attempt, so the detail page can show what actually ran
-     * instead of a template that may have been generated for another period.
+     * Exact redacted job JSON of the most recent attempt. Deliberately inspects only the latest
+     * execution rather than walking back to older rows so a newer template failure is never masked
+     * by a stale snapshot; callers fall back to on-demand template rendering when empty.
      */
     public Optional<String> latestJobSnapshot(long tid)
     {
@@ -148,16 +149,6 @@ public class EtlExecutionService
             .filter(execution -> execution.getTid() != null && execution.getTid() == tid)
             .map(EtlExecution::getJobSnapshot)
             .filter(snapshot -> snapshot != null && !snapshot.isBlank());
-    }
-
-    /**
-     * Whether this table has ever executed. The current template is a valid fallback only before
-     * the first run; after that, a missing snapshot must be reported rather than replaced by a
-     * template that may describe another period.
-     */
-    public boolean hasExecutions(long tid)
-    {
-        return executionRepo.existsByTid(tid);
     }
 
     /**
