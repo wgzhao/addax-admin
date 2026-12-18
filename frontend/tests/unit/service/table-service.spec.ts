@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { postMock } = vi.hoisted(() => ({
+const { getMock, postMock } = vi.hoisted(() => ({
+  getMock: vi.fn(),
   postMock: vi.fn(),
 }));
 
 vi.mock('@/utils/requests', () => ({
   default: {
-    get: vi.fn(),
+    get: getMock,
     post: postMock,
     put: vi.fn(),
     delete: vi.fn(),
@@ -57,6 +58,57 @@ describe('tableService.updateSchema', () => {
       '/tables/actions/refresh',
       {},
       { params: { mode: 'need' } }
+    );
+  });
+});
+
+describe('tableService.fetchAddaxJob & legacy plugin filter', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns typed AddaxJobView from /tables/{id}/addax-job', async () => {
+    const view = { kind: 'template' as const, job: '{"job":{}}' };
+    getMock.mockResolvedValue(view);
+
+    const res = await tableService.fetchAddaxJob(99);
+
+    expect(res).toEqual(view);
+    expect(getMock).toHaveBeenCalledWith('/tables/99/addax-job');
+  });
+
+  it('passes hasLegacyPluginSecret query parameter to /tables', async () => {
+    getMock.mockResolvedValue({ content: [], totalElements: 0 });
+
+    await tableService.fetchTableList(0, 20, {
+      q: '',
+      statuses: [],
+      scope: 'ACTIVE',
+      sourceIds: [],
+      sourceEnabled: 'ANY',
+      targetIds: [],
+      targetDb: '',
+      targetEnabled: 'ANY',
+      writeModes: [],
+      schemaModes: [],
+      durationFrom: null,
+      durationTo: null,
+      endFrom: null,
+      endTo: null,
+      createdFrom: null,
+      createdTo: null,
+      updatedFrom: null,
+      updatedTo: null,
+      hasLegacyPluginSecret: true,
+    });
+
+    expect(getMock).toHaveBeenCalledWith(
+      '/tables',
+      expect.objectContaining({
+        page: 0,
+        pageSize: 20,
+        hasLegacyPluginSecret: true,
+      })
     );
   });
 });

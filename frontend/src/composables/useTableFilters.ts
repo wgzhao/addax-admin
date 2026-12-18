@@ -60,6 +60,7 @@ export function queryToFilters(query: LocationQuery): TableFilters {
   result.createdTo = firstText(query.createdTo);
   result.updatedFrom = firstText(query.updatedFrom);
   result.updatedTo = firstText(query.updatedTo);
+  result.hasLegacyPluginSecret = firstText(query.hasLegacyPluginSecret) === 'true';
   return result;
 }
 
@@ -93,6 +94,7 @@ export function filtersToQuery(input: TableFilters): Record<string, string> {
   if (input.createdTo) query.createdTo = input.createdTo;
   if (input.updatedFrom) query.updatedFrom = input.updatedFrom;
   if (input.updatedTo) query.updatedTo = input.updatedTo;
+  if (input.hasLegacyPluginSecret) query.hasLegacyPluginSecret = 'true';
   return query;
 }
 

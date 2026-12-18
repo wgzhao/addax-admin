@@ -36,6 +36,12 @@
               >
                 {{ statusLabel(item.status) }}
               </v-chip>
+              <div
+                v-if="item.status === 'failed' && item.errorMessage"
+                class="text-caption text-error mt-1 execution-error-text"
+              >
+                {{ item.errorMessage }}
+              </div>
             </td>
             <td class="text-no-wrap">{{ item.startedAt }}</td>
             <td class="text-caption font-monospace" :title="item.jobDigest || ''">
@@ -93,6 +99,15 @@
         </div>
         <v-divider />
         <v-card-text class="ds-dialog-body">
+          <v-alert
+            type="info"
+            variant="tonal"
+            density="compact"
+            icon="mdi-shield-lock-outline"
+            class="mb-3"
+          >
+            密码不会出现在任何页面、复制内容和执行快照中；如需手工执行，请复制任务配置，把占位符替换为实际密码后使用
+          </v-alert>
           <div v-if="jobLoading" class="d-flex justify-center py-6">
             <v-progress-circular indeterminate color="primary" />
           </div>
@@ -205,5 +220,11 @@
 
   .font-monospace {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .execution-error-text {
+    max-width: 420px;
+    white-space: normal;
+    line-height: 1.45;
   }
 </style>

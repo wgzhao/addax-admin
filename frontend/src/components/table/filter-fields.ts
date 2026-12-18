@@ -23,6 +23,7 @@ export interface TableFilters {
   createdTo: string;
   updatedFrom: string;
   updatedTo: string;
+  hasLegacyPluginSecret: boolean;
 }
 
 export function defaultFilters(): TableFilters {
@@ -45,6 +46,7 @@ export function defaultFilters(): TableFilters {
     createdTo: '',
     updatedFrom: '',
     updatedTo: '',
+    hasLegacyPluginSecret: false,
   };
 }
 
@@ -98,6 +100,7 @@ export type ChipKey =
   | 'end'
   | 'created'
   | 'updated'
+  | 'hasLegacyPluginSecret'
   | 'q';
 
 export interface FilterChip {
@@ -192,6 +195,13 @@ export function buildFilterChips(filters: TableFilters, lookups: ChipLookups): F
       text: `${filters.updatedFrom || '不限'} ~ ${filters.updatedTo || '不限'}`,
     });
   }
+  if (filters.hasLegacyPluginSecret) {
+    chips.push({
+      key: 'hasLegacyPluginSecret',
+      label: '插件配置含敏感键',
+      text: '需清理',
+    });
+  }
   return chips;
 }
 
@@ -239,6 +249,9 @@ export function clearFilterChip(filters: TableFilters, key: ChipKey): void {
     case 'updated':
       filters.updatedFrom = '';
       filters.updatedTo = '';
+      break;
+    case 'hasLegacyPluginSecret':
+      filters.hasLegacyPluginSecret = false;
       break;
   }
 }

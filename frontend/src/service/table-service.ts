@@ -2,6 +2,7 @@ import Requests from '@/utils/requests';
 import type {
   EtlTable,
   VEtlWithSource,
+  AddaxJobView,
   EtlColumn,
   EtlStatistic,
   EtlTableChangeLog,
@@ -54,6 +55,7 @@ class TableService {
       createdTo: filters.createdTo || undefined,
       updatedFrom: filters.updatedFrom || undefined,
       updatedTo: filters.updatedTo || undefined,
+      hasLegacyPluginSecret: filters.hasLegacyPluginSecret ? true : undefined,
       sortField: sortBy?.sortField,
       sortOrder: sortBy?.sortOrder,
     };
@@ -268,9 +270,9 @@ class TableService {
     return Requests.post(`${this.prefix}/batch/status`, data) as unknown as Promise<number>;
   }
 
-  // Read-only: the Addax job JSON the latest execution actually used.
-  fetchAddaxJob(tableId: number): Promise<string> {
-    return Requests.get(`${this.prefix}/${tableId}/addax-job`) as unknown as Promise<string>;
+  // Read-only: structured { kind: 'snapshot' | 'template', job } response; never carries passwords.
+  fetchAddaxJob(tableId: number): Promise<AddaxJobView> {
+    return Requests.get(`${this.prefix}/${tableId}/addax-job`) as unknown as Promise<AddaxJobView>;
   }
 
   // Read-only: the Addax job JSON of one execution (requires table operate permission).

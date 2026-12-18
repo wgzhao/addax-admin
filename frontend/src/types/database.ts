@@ -183,7 +183,8 @@ export interface EtlSource {
   name: string; // 采集源名称
   url: string; // 采集源JDBC连接串（纯地址，账号密码走独立字段）
   username?: string; // 采集源连接的账号
-  pass?: string; // 采集源连接的密码
+  pass?: string; // 写请求专用，服务端响应永不返回
+  hasStoredPassword?: boolean; // 仅 admin 或具备源 OPERATE 权限时返回
   startAt?: string; // 采集的定时启动时间点
   calendar?: string; // 采集日历：空=自然日，WORK_DAY=工作日(含调休)，TRADE_DAY=交易日
   prerequisite?: string; // 能否开始采集的先决条件
@@ -409,6 +410,12 @@ export interface EtlTarget {
   enabled?: boolean;
   isDefault?: boolean;
   remark?: string;
+  hasStoredPassword?: boolean; // 仅 admin 返回，connectConfig 中省略 password
+}
+
+export interface AddaxJobView {
+  kind: 'snapshot' | 'template';
+  job: string;
 }
 // 采集表字段信息 etl_column
 export interface EtlColumn {
