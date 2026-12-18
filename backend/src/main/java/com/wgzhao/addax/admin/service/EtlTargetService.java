@@ -10,6 +10,7 @@ import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.EncryptionStatusInvalidatedEvent;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.target.RdbmsWriterPlugins;
 import com.wgzhao.addax.admin.service.target.TargetAdapter;
@@ -17,6 +18,8 @@ import com.wgzhao.addax.admin.service.target.TargetAdapterRegistry;
 import com.wgzhao.addax.admin.utils.DbUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +52,16 @@ public class EtlTargetService
     private final ObjectMapper objectMapper;
     private final CollectionScopeService collectionScopeService;
     private final CredentialCipherService credentialCipherService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    private void publishEncryptionStatusInvalidated(String reason)
+    {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent(reason));
+        }
+    }
 
     public record UpdateOutcome(EtlTarget saved, boolean passwordChanged)
     {
@@ -124,13 +137,14 @@ public class EtlTargetService
     {
         if (target != null) {
             target.setConnectConfig(
-                credentialCipherService.prepareTargetConnectConfigForCreate(target.getConnectConfig()));
+                credentialCipherService.prepareTargetConnectConfigForCreate(target));
         }
         validate(target, true);
         EtlTarget saved = etlTargetRepo.save(target);
         if (Boolean.TRUE.equals(saved.getIsDefault())) {
             etlTargetRepo.clearDefaultExcept(saved.getId());
         }
+        publishEncryptionStatusInvalidated("target_created");
         return saved;
     }
 
@@ -174,6 +188,7 @@ public class EtlTargetService
         if (policyChanged) {
             collectionScopeService.refreshTargetKeys(id);
         }
+        publishEncryptionStatusInvalidated("target_updated");
         return new UpdateOutcome(saved, configResolution.passwordChanged());
     }
 
@@ -191,6 +206,7 @@ public class EtlTargetService
         }
         try {
             etlTargetRepo.delete(existed);
+            publishEncryptionStatusInvalidated("target_deleted");
         }
         catch (DataIntegrityViolationException e) {
             throw new ApiException(400, "Target is in use and cannot be deleted");

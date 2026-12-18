@@ -314,6 +314,20 @@ public final class SecretMigrationEngine
         Map<String, String> env,
         PrintStream err)
     {
+        recordAuditBestEffort(conn, report, objectMapper, env, err, "cli", "rotate-secrets");
+    }
+
+    public static void recordAuditBestEffort(
+        Connection conn,
+        MigrationReport report,
+        ObjectMapper objectMapper,
+        Map<String, String> env,
+        PrintStream err,
+        String actorUsername,
+        String resourceName)
+    {
+        String safeActor = (actorUsername == null || actorUsername.isBlank()) ? "cli" : actorUsername;
+        String safeResource = (resourceName == null || resourceName.isBlank()) ? "rotate-secrets" : resourceName;
         String sql = isPostgreSql(conn)
             ? """
                 INSERT INTO public.audit_event (
@@ -321,7 +335,7 @@ public final class SecretMigrationEngine
                     action, category, severity, resource_type, resource_id, resource_name,
                     outcome, node_id, changed_fields, metadata
                 ) VALUES (
-                    ?, CURRENT_TIMESTAMP, 'SYSTEM', 'cli', cast('[]' as jsonb),
+                    ?, CURRENT_TIMESTAMP, 'SYSTEM', ?, cast('[]' as jsonb),
                     ?, 'SECURITY', 'CRITICAL', 'SECRET_KEY', ?, ?,
                     ?, ?, cast('[]' as jsonb), cast(? as jsonb)
                 )
@@ -332,7 +346,7 @@ public final class SecretMigrationEngine
                     action, category, severity, resource_type, resource_id, resource_name,
                     outcome, node_id, changed_fields, metadata
                 ) VALUES (
-                    ?, CURRENT_TIMESTAMP, 'SYSTEM', 'cli', '[]',
+                    ?, CURRENT_TIMESTAMP, 'SYSTEM', ?, '[]',
                     ?, 'SECURITY', 'CRITICAL', 'SECRET_KEY', ?, ?,
                     ?, ?, '[]', ?
                 )
@@ -357,12 +371,13 @@ public final class SecretMigrationEngine
             String outcome = report.hasFailures() ? "PARTIAL_FAILURE" : "SUCCESS";
             try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                 stmt.setObject(1, UUID.randomUUID());
-                stmt.setString(2, AUDIT_ACTION);
-                stmt.setString(3, report.activeKeyFingerprint());
-                stmt.setString(4, "rotate-secrets");
-                stmt.setString(5, outcome);
-                stmt.setString(6, resolveNodeId(env));
-                stmt.setString(7, metaJson);
+                stmt.setString(2, safeActor);
+                stmt.setString(3, AUDIT_ACTION);
+                stmt.setString(4, report.activeKeyFingerprint());
+                stmt.setString(5, safeResource);
+                stmt.setString(6, outcome);
+                stmt.setString(7, resolveNodeId(env));
+                stmt.setString(8, metaJson);
                 stmt.executeUpdate();
             }
         }
@@ -411,15 +426,24 @@ public final class SecretMigrationEngine
                 if (apply) {
                     String encrypted = cipher.encrypt(plain);
                     runInSingleRecordTx(conn, () -> {
+                        // CAS guard prevents overwriting a newer credential saved concurrently online.
                         try (PreparedStatement upd = conn.prepareStatement(
-                            "UPDATE public.etl_source SET pass = ? WHERE id = ?")) {
+                            "UPDATE public.etl_source SET pass = ? WHERE id = ? AND pass = ?")) {
                             upd.setString(1, encrypted);
                             upd.setInt(2, row.id());
-                            upd.executeUpdate();
+                            upd.setString(3, row.pass());
+                            int affected = upd.executeUpdate();
+                            if (affected == 0) {
+                                throw new ConcurrentRowModificationException(ctx);
+                            }
                         }
                     });
                     updated++;
                 }
+            }
+            catch (ConcurrentRowModificationException ex) {
+                failed++;
+                failures.add(toConflictFailure(ctx));
             }
             catch (SecretCryptoException ex) {
                 failed++;
@@ -489,15 +513,24 @@ public final class SecretMigrationEngine
                     updatedNode.put("password", cipher.encrypt(plain));
                     String serialized = objectMapper.writeValueAsString(updatedNode);
                     runInSingleRecordTx(conn, () -> {
+                        // CAS guard prevents overwriting concurrent online target edits.
                         try (PreparedStatement upd = conn.prepareStatement(
-                            "UPDATE public.etl_target SET connect_config = ? WHERE id = ?")) {
+                            "UPDATE public.etl_target SET connect_config = ? WHERE id = ? AND connect_config = ?")) {
                             upd.setString(1, serialized);
                             upd.setLong(2, row.id());
-                            upd.executeUpdate();
+                            upd.setString(3, row.connectConfig());
+                            int affected = upd.executeUpdate();
+                            if (affected == 0) {
+                                throw new ConcurrentRowModificationException(ctx);
+                            }
                         }
                     });
                     updated++;
                 }
+            }
+            catch (ConcurrentRowModificationException ex) {
+                failed++;
+                failures.add(toConflictFailure(ctx));
             }
             catch (SecretCryptoException ex) {
                 failed++;
@@ -553,15 +586,24 @@ public final class SecretMigrationEngine
                 if (apply) {
                     String encrypted = cipher.encrypt(plainJson);
                     runInSingleRecordTx(conn, () -> {
+                        // CAS guard prevents overwriting concurrent online alert channel edits.
                         try (PreparedStatement upd = conn.prepareStatement(
-                            "UPDATE public.alert_channel SET config_ciphertext = ? WHERE id = ?")) {
+                            "UPDATE public.alert_channel SET config_ciphertext = ? WHERE id = ? AND config_ciphertext = ?")) {
                             upd.setString(1, encrypted);
                             upd.setLong(2, row.id());
-                            upd.executeUpdate();
+                            upd.setString(3, row.ciphertext());
+                            int affected = upd.executeUpdate();
+                            if (affected == 0) {
+                                throw new ConcurrentRowModificationException(ctx);
+                            }
                         }
                     });
                     updated++;
                 }
+            }
+            catch (ConcurrentRowModificationException ex) {
+                failed++;
+                failures.add(toConflictFailure(ctx));
             }
             catch (SecretCryptoException ex) {
                 failed++;
@@ -773,6 +815,28 @@ public final class SecretMigrationEngine
         }
         catch (SQLException ignored) {
             // Session close releases PostgreSQL advisory locks automatically.
+        }
+    }
+
+    private static RecordFailure toConflictFailure(SecretResourceContext ctx)
+    {
+        return new RecordFailure(
+            ctx.resourceType(),
+            ctx.resourceId(),
+            ctx.resourceName(),
+            "CONCURRENT_MODIFICATION",
+            null,
+            null,
+            "记录在迁移期间被在线并发修改，已跳过覆盖以防丢失新凭据 (" + ctx.formatLabel()
+                + ")，请重新执行 rotate-secrets --apply"
+        );
+    }
+
+    private static final class ConcurrentRowModificationException extends RuntimeException
+    {
+        ConcurrentRowModificationException(SecretResourceContext ctx)
+        {
+            super("Concurrent modification detected for " + ctx.formatLabel());
         }
     }
 

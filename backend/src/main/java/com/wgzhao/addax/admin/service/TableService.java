@@ -31,6 +31,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -872,6 +874,7 @@ public class TableService
             table.setRetiredAt(LocalDateTime.now());
             table.setRetiredBy(username == null ? "" : username);
             etlTableRepo.save(table);
+            invalidateEncryptionStatusAfterCommit();
         }
     }
 
@@ -892,6 +895,7 @@ public class TableService
         table.setRetiredAt(null);
         table.setRetiredBy(null);
         etlTableRepo.save(table);
+        invalidateEncryptionStatusAfterCommit();
     }
 
     /**
@@ -922,6 +926,7 @@ public class TableService
         collectionScopeService.assertCreatable(etl, effective);
         EtlTable saved = etlTableRepo.save(etl);
         effective.add(saved);
+        invalidateEncryptionStatusAfterCommit();
         return saved;
     }
 
@@ -948,7 +953,9 @@ public class TableService
             collectionScopeService.applyRouteKeys(etl);
         }
         setChangedBy(username);
-        return etlTableRepo.save(etl);
+        EtlTable saved = etlTableRepo.save(etl);
+        invalidateEncryptionStatusAfterCommit();
+        return saved;
     }
 
     private boolean routeChanged(EtlTable before, EtlTable after)
@@ -989,7 +996,28 @@ public class TableService
             pluginConfigSecretValidator.validateForSave(table.getReaderPluginConfig(), table.getWriterPluginConfig());
             collectionScopeService.assertCreatable(table, snapshot);
         }
-        return etlTableRepo.saveAll(tables);
+        List<EtlTable> saved = etlTableRepo.saveAll(tables);
+        invalidateEncryptionStatusAfterCommit();
+        return saved;
+    }
+
+    private void invalidateEncryptionStatusAfterCommit()
+    {
+        if (secretMigrationService == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization()
+            {
+                @Override
+                public void afterCommit()
+                {
+                    secretMigrationService.invalidateStatusCache();
+                }
+            });
+            return;
+        }
+        secretMigrationService.invalidateStatusCache();
     }
 
     /**

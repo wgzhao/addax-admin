@@ -31,7 +31,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -374,9 +376,109 @@ class RotateSecretsCliAndMigrationTest
         assertTrue(src.substring(encIdx, wildcardGetIdx).contains("hasAuthority(\"admin\")"));
     }
 
+    @Test
+    void casGuardDetectsConcurrentModificationWithoutOverwritingNewerValue() throws Exception
+    {
+        SecretCipher newCipher = SecretCipher.fromRawKeys(KEY_NEW, KEY_OLD, null, null);
+        String concurrentlySaved = newCipher.encrypt("NewerOnlinePass!9");
+
+        Map<Integer, String> sourcePasses = new LinkedHashMap<>();
+        sourcePasses.put(1, "old-plain-pass");
+
+        Connection conn = mockRotationConnection(sourcePasses, new LinkedHashMap<>(), () -> {
+            // Simulate an online save modifying source #1 after SELECT and before UPDATE.
+            sourcePasses.put(1, concurrentlySaved);
+        }, null);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exitCode = RotateSecretsCli.run(
+            new String[] {"--rotate-secrets", "--apply", "--json"},
+            Map.of("ADDAX_SECRET_KEY", KEY_NEW, "ADDAX_SECRET_KEY_PREVIOUS", KEY_OLD),
+            new Properties(), null, new PrintStream(out), new PrintStream(err),
+            cfg -> conn);
+
+        assertEquals(1, exitCode);
+        assertEquals(concurrentlySaved, sourcePasses.get(1), "CAS must not overwrite newer concurrent credential");
+        JsonNode json = objectMapper.readTree(out.toString(StandardCharsets.UTF_8));
+        assertEquals(0, json.at("/sources/updated").asInt());
+        assertEquals(1, json.at("/sources/failed").asInt());
+        assertEquals("CONCURRENT_MODIFICATION", json.at("/failures/0/errorCode").asText());
+        verify(conn).rollback();
+    }
+
+    @Test
+    void startupAutoMigrationRecordsSanitizedAuditEventAndInvalidatesCache() throws Exception
+    {
+        SecretCipher cipher = SecretCipher.fromRawKeys(KEY_NEW, KEY_OLD, null, null);
+        Map<Integer, String> sourcePasses = new LinkedHashMap<>();
+        sourcePasses.put(1, "legacy-plain-secret");
+        List<Map<Integer, String>> capturedAuditParams = new ArrayList<>();
+
+        Connection conn = mockRotationConnection(sourcePasses, new LinkedHashMap<>(), null, capturedAuditParams);
+
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        AtomicInteger statusScans = new AtomicInteger(0);
+        when(jdbc.execute(any(ConnectionCallback.class))).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            ConnectionCallback<Object> cb = inv.getArgument(0);
+            Object result = cb.doInConnection(conn);
+            if (result instanceof SecretMigrationEngine.ZeroDecryptStatus) {
+                statusScans.incrementAndGet();
+            }
+            return result;
+        });
+
+        WorkerHeartbeatService heartbeat = mock(WorkerHeartbeatService.class);
+        MasterElectionService election = mock(MasterElectionService.class);
+        when(election.getInstanceId()).thenReturn("node-new");
+        when(heartbeat.getAliveWorkersStrict()).thenReturn(List.of(
+            new WorkerInfo("node-new", "host-new", 4, 0, 4, 1.0, Map.of(), Map.of(),
+                Instant.now(), SecretCipher.CURRENT_VERSION, cipher.getActiveKeyFingerprint())
+        ));
+
+        MockEnvironment envOn = new MockEnvironment().withProperty("ADDAX_SECRET_AUTO_MIGRATE", "true");
+        SecretMigrationService service = new SecretMigrationService(
+            jdbc, cipher, objectMapper, new PluginConfigSecretValidator(),
+            new JobCredentialInjector(objectMapper), heartbeat, election, envOn);
+
+        service.runStartupCheckAndOptionalMigration();
+
+        assertTrue(sourcePasses.get(1).startsWith("enc:v2:" + cipher.getActiveKeyFingerprint() + ":"));
+        assertEquals("legacy-plain-secret", cipher.decrypt(sourcePasses.get(1), null));
+        assertEquals(1, capturedAuditParams.size(), "Startup auto-migration must record an audit_event");
+        Map<Integer, String> auditRow = capturedAuditParams.get(0);
+        assertEquals("startup-auto-migrate", auditRow.get(2));
+        assertEquals(SecretMigrationEngine.AUDIT_ACTION, auditRow.get(3));
+        assertEquals(cipher.getActiveKeyFingerprint(), auditRow.get(4));
+        assertEquals("startup-auto-migrate", auditRow.get(5));
+        assertEquals("SUCCESS", auditRow.get(6));
+        assertFalse(auditRow.get(8).contains("legacy-plain-secret"));
+        assertFalse(auditRow.get(8).contains(KEY_NEW));
+
+        // Cache was invalidated after auto-migration so the next status call re-scans and sees 0 plaintext.
+        var freshStatus = service.getEncryptionStatus();
+        assertEquals(2, statusScans.get());
+        assertEquals(0, freshStatus.sources().plaintextCount());
+        assertEquals(1, freshStatus.sources().currentKeyCount());
+        assertNotNull(freshStatus.lastAutoMigration());
+        assertTrue(freshStatus.lastAutoMigration().executed());
+        assertEquals(1, freshStatus.lastAutoMigration().succeededCount());
+    }
+
     private static Connection mockRotationConnection(
         Map<Integer, String> sourcePasses,
         Map<Long, String> jobStore)
+        throws java.sql.SQLException
+    {
+        return mockRotationConnection(sourcePasses, jobStore, null, null);
+    }
+
+    private static Connection mockRotationConnection(
+        Map<Integer, String> sourcePasses,
+        Map<Long, String> jobStore,
+        Runnable beforeSourceUpdate,
+        List<Map<Integer, String>> capturedAuditParams)
         throws java.sql.SQLException
     {
         Connection conn = mock(Connection.class);
@@ -388,7 +490,13 @@ class RotateSecretsCliAndMigrationTest
         when(conn.prepareStatement(anyString())).thenAnswer(inv -> {
             String sql = inv.getArgument(0);
             PreparedStatement ps = mock(PreparedStatement.class);
-            if (sql.contains("FROM public.etl_source")) {
+            if (sql.contains("SELECT pass FROM public.etl_source")) {
+                List<Object[]> rows = new ArrayList<>();
+                sourcePasses.values().forEach(pass -> rows.add(new Object[] {pass}));
+                ResultSet rs = multiColumnRs(rows);
+                when(ps.executeQuery()).thenReturn(rs);
+            }
+            else if (sql.contains("FROM public.etl_source")) {
                 List<Object[]> rows = new ArrayList<>();
                 sourcePasses.forEach((id, pass) -> rows.add(new Object[] {id, "src-" + id, pass}));
                 ResultSet rs = multiColumnRs(rows);
@@ -396,9 +504,17 @@ class RotateSecretsCliAndMigrationTest
             }
             else if (sql.startsWith("UPDATE public.etl_source")) {
                 String[] newPass = new String[1];
+                String[] expectedOldPass = new String[1];
                 int[] idHolder = new int[1];
                 doAnswer(a -> {
-                    newPass[0] = a.getArgument(1);
+                    int idx = a.getArgument(0);
+                    String val = a.getArgument(1);
+                    if (idx == 1) {
+                        newPass[0] = val;
+                    }
+                    else if (idx == 3) {
+                        expectedOldPass[0] = val;
+                    }
                     return null;
                 }).when(ps).setString(anyInt(), anyString());
                 doAnswer(a -> {
@@ -406,6 +522,12 @@ class RotateSecretsCliAndMigrationTest
                     return null;
                 }).when(ps).setInt(anyInt(), anyInt());
                 when(ps.executeUpdate()).thenAnswer(a -> {
+                    if (beforeSourceUpdate != null) {
+                        beforeSourceUpdate.run();
+                    }
+                    if (!Objects.equals(sourcePasses.get(idHolder[0]), expectedOldPass[0])) {
+                        return 0;
+                    }
                     sourcePasses.put(idHolder[0], newPass[0]);
                     return 1;
                 });
@@ -427,8 +549,18 @@ class RotateSecretsCliAndMigrationTest
                 ResultSet rs = multiColumnRs(rows);
                 when(ps.executeQuery()).thenReturn(rs);
             }
-            else if (sql.startsWith("INSERT INTO public.audit_event")) {
-                when(ps.executeUpdate()).thenReturn(1);
+            else if (sql.trim().startsWith("INSERT INTO public.audit_event")) {
+                Map<Integer, String> params = new LinkedHashMap<>();
+                doAnswer(a -> {
+                    params.put(a.getArgument(0), a.getArgument(1));
+                    return null;
+                }).when(ps).setString(anyInt(), anyString());
+                when(ps.executeUpdate()).thenAnswer(a -> {
+                    if (capturedAuditParams != null) {
+                        capturedAuditParams.add(params);
+                    }
+                    return 1;
+                });
             }
             else {
                 ResultSet rs = multiColumnRs(List.of());

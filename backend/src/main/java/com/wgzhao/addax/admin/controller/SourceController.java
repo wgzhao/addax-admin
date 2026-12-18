@@ -111,7 +111,7 @@ public class SourceController
         validateStartAt(etlSource.getStartAt());
         validateInsightConfig(etlSource.getInsightConfig());
         etlSource.setCalendar(normalizeCalendar(etlSource.getCalendar()));
-        etlSource.setPass(credentialCipherService.resolvePasswordForSourceCreate(etlSource.getPass()));
+        etlSource.setPass(credentialCipherService.resolvePasswordForSourceCreate(etlSource));
         EtlSource saved = sourceService.create(etlSource);
         auditRecorder.success("SOURCE_CREATED", "CONFIG", "WARNING", "ETL_SOURCE",
             saved.getId(), saved.getName(), null, saved);

@@ -10,7 +10,10 @@ import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.service.EtlTargetService;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.source.SourceRef;
+import com.wgzhao.addax.admin.service.source.es.EsConnectConfig;
+import com.wgzhao.addax.admin.service.source.mongo.MongoConnectConfig;
 import com.wgzhao.addax.admin.service.target.RdbmsWriterPlugins;
+import com.wgzhao.addax.admin.service.target.TargetAdapter;
 import com.wgzhao.addax.admin.service.target.TargetAdapterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,13 +21,20 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class CredentialCipherAndContractTest
 {
@@ -344,5 +354,125 @@ class CredentialCipherAndContractTest
         var outcome = service.prepareTargetConnectConfigForUpdate(doris, samePlainPass);
         assertFalse(outcome.passwordChanged());
         assertTrue(outcome.persistedConnectConfig().contains("enc:v2:"));
+    }
+
+    @Test
+    void etlSourceEntitySerializationOmitsPassFieldAndSecrets() throws Exception
+    {
+        EtlSource encryptedSource = new EtlSource();
+        encryptedSource.setId(42);
+        encryptedSource.setName("Core MySQL");
+        encryptedSource.setUrl("jdbc:mysql://db:3306/core");
+        encryptedSource.setUsername("reader");
+        encryptedSource.setPass(secretCipher.encrypt("TopSecretCipher!9"));
+
+        String encryptedJson = objectMapper.writeValueAsString(encryptedSource);
+        JsonNode encryptedTree = objectMapper.readTree(encryptedJson);
+        assertFalse(encryptedTree.has("pass"), "EtlSource JSON must never serialize the pass property");
+        assertFalse(encryptedJson.contains("TopSecretCipher!9"));
+        assertFalse(encryptedJson.contains("enc:v2:"));
+        assertFalse(encryptedJson.contains(EtlSource.PASS_SENTINEL));
+
+        EtlSource plaintextSource = new EtlSource();
+        plaintextSource.setId(43);
+        plaintextSource.setName("Legacy Plain");
+        plaintextSource.setPass("LegacyPlainPass!1");
+
+        String plainJson = objectMapper.writeValueAsString(plaintextSource);
+        assertFalse(objectMapper.readTree(plainJson).has("pass"));
+        assertFalse(plainJson.contains("LegacyPlainPass!1"));
+
+        // Deserialization (WRITE_ONLY) must continue binding incoming request passwords.
+        EtlSource deserialized = objectMapper.readValue(
+            "{\"name\":\"Src 1\",\"pass\":\"IncomingPass!2\"}", EtlSource.class);
+        assertEquals("IncomingPass!2", deserialized.getPass());
+    }
+
+    @Test
+    void allowsEmptyPasswordOnCreateForAllTypesRejectsSentinelAndPreservesMongoEsAuthPair()
+    {
+        // RDBMS source create: null/empty password is valid (e.g. trust-auth PG / local dev); sentinel -> 400
+        EtlSource trustPg = new EtlSource();
+        trustPg.setDbType("postgresql");
+        trustPg.setUrl("jdbc:postgresql://pg:5432/app");
+        trustPg.setUsername("etl");
+        trustPg.setPass("");
+        assertEquals("", service.resolvePasswordForSourceCreate(trustPg));
+
+        trustPg.setPass(null);
+        assertNull(service.resolvePasswordForSourceCreate(trustPg));
+        assertEquals(Boolean.FALSE, SourceView.of(trustPg, true).getHasStoredPassword());
+
+        trustPg.setPass(EtlSource.PASS_SENTINEL);
+        ApiException sourceSentinelEx = assertThrows(
+            ApiException.class, () -> service.resolvePasswordForSourceCreate(trustPg));
+        assertEquals(400, sourceSentinelEx.getCode());
+        assertTrue(sourceSentinelEx.getMessage().contains("新建时必须填写密码"));
+
+        // RDBMS target create via EtlTargetService: empty password succeeds and reports hasStoredPassword=false
+        EtlTargetRepo targetRepo = mock(EtlTargetRepo.class);
+        TargetAdapterRegistry adapterRegistry = mock(TargetAdapterRegistry.class);
+        TargetAdapter rdbmsAdapter = mock(TargetAdapter.class);
+        when(targetRepo.findByCode(any())).thenReturn(Optional.empty());
+        when(targetRepo.save(any(EtlTarget.class))).thenAnswer(inv -> {
+            EtlTarget t = inv.getArgument(0);
+            t.setId(77L);
+            return t;
+        });
+        when(adapterRegistry.resolveForTarget(any(EtlTarget.class))).thenReturn(rdbmsAdapter);
+
+        EtlTargetService targetService = new EtlTargetService(
+            targetRepo,
+            mock(EtlTableRepo.class),
+            adapterRegistry,
+            mock(RdbmsWriterPlugins.class),
+            objectMapper,
+            mock(CollectionScopeService.class),
+            service
+        );
+
+        EtlTarget passwordlessRdbmsTarget = new EtlTarget();
+        passwordlessRdbmsTarget.setCode("ODS_PG_TRUST");
+        passwordlessRdbmsTarget.setName("ODS PG Trust");
+        passwordlessRdbmsTarget.setTargetType("POSTGRESQL");
+        passwordlessRdbmsTarget.setWriterTemplateKey("wR");
+        passwordlessRdbmsTarget.setConnectConfig("{\"url\":\"jdbc:postgresql://pg:5432/ods\",\"username\":\"etl\",\"password\":\"\"}");
+
+        EtlTarget created = targetService.create(passwordlessRdbmsTarget);
+        EtlTargetView adminView = targetService.toView(created, true);
+        assertEquals(Boolean.FALSE, adminView.hasStoredPassword(),
+            "Passwordless RDBMS target must succeed on create with hasStoredPassword=false");
+
+        // RDBMS target create with sentinel still returns 400
+        EtlTarget sentinelTarget = new EtlTarget();
+        sentinelTarget.setCode("ODS_PG_SENTINEL");
+        sentinelTarget.setName("ODS PG Sentinel");
+        sentinelTarget.setTargetType("POSTGRESQL");
+        sentinelTarget.setWriterTemplateKey("wR");
+        sentinelTarget.setConnectConfig("{\"url\":\"jdbc:postgresql://pg:5432/ods\",\"username\":\"etl\",\"password\":\""
+            + EtlSource.PASS_SENTINEL + "\"}");
+        ApiException targetSentinelEx = assertThrows(
+            ApiException.class, () -> targetService.create(sentinelTarget));
+        assertEquals(400, targetSentinelEx.getCode());
+        assertTrue(targetSentinelEx.getMessage().contains("新建时必须填写密码"));
+
+        // MongoDB / Elasticsearch engine auth-pair validation remains intact
+        MongoConnectConfig mongoCfg = new MongoConnectConfig(List.of("mongo:27017"), "app", "admin", Map.of());
+        assertDoesNotThrow(() -> mongoCfg.validate("", ""));
+        assertDoesNotThrow(() -> mongoCfg.validate("muser", "mpass"));
+        ApiException mongoUserOnly = assertThrows(ApiException.class, () -> mongoCfg.validate("muser", ""));
+        assertEquals(400, mongoUserOnly.getCode());
+        assertTrue(mongoUserOnly.getMessage().contains("必须同时填写或同时留空"));
+        ApiException mongoPassOnly = assertThrows(ApiException.class, () -> mongoCfg.validate("", "mpass"));
+        assertEquals(400, mongoPassOnly.getCode());
+
+        EsConnectConfig esCfg = new EsConnectConfig(List.of("http://es:9200"), Map.of());
+        assertDoesNotThrow(() -> esCfg.validate("", ""));
+        assertDoesNotThrow(() -> esCfg.validate("elastic", "espass"));
+        ApiException esUserOnly = assertThrows(ApiException.class, () -> esCfg.validate("elastic", ""));
+        assertEquals(400, esUserOnly.getCode());
+        assertTrue(esUserOnly.getMessage().contains("必须同时填写或同时留空"));
+        ApiException esPassOnly = assertThrows(ApiException.class, () -> esCfg.validate("", "espass"));
+        assertEquals(400, esPassOnly.getCode());
     }
 }

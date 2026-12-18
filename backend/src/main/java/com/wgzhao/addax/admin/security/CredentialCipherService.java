@@ -164,6 +164,11 @@ public class CredentialCipherService
         }
     }
 
+    public String resolvePasswordForSourceCreate(EtlSource source)
+    {
+        return resolvePasswordForSourceCreate(source == null ? null : source.getPass());
+    }
+
     public String resolvePasswordForSourceCreate(String rawPass)
     {
         if (EtlSource.PASS_SENTINEL.equals(rawPass)) {
@@ -209,6 +214,11 @@ public class CredentialCipherService
             return existingHasPass ? decryptSourcePassword(existingOrNull) : "";
         }
         return raw;
+    }
+
+    public String prepareTargetConnectConfigForCreate(EtlTarget target)
+    {
+        return prepareTargetConnectConfigForCreate(target == null ? null : target.getConnectConfig());
     }
 
     public String prepareTargetConnectConfigForCreate(String connectConfigJson)

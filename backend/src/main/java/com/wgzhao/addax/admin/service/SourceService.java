@@ -7,6 +7,7 @@ import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
 import com.wgzhao.addax.admin.scheduler.CollectionScheduler;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.EncryptionStatusInvalidatedEvent;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -106,6 +107,7 @@ public class SourceService
         sourceAdapterRegistry.resolveForSave(etlSource, existing);
         if (existing == null) {
             etlSourceRepo.save(etlSource);
+            eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent("source_saved"));
             return etlSource;
         }
 
@@ -139,6 +141,7 @@ public class SourceService
             || !Objects.equals(existing.getConnectConfig(), etlSource.getConnectConfig());
 
         etlSourceRepo.save(etlSource);
+        eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent("source_updated"));
 
         // 连接源的修改，仅需要一个节点去更新任务模板即可，其他节点通过 Redis 消息通知来更新
         if (connectionChanged) {
@@ -209,6 +212,7 @@ public class SourceService
         // 删除之前，应该先取消该数据源的调度任务
         etlSourceRepo.findById(id).ifPresent(etlSource -> collectionScheduler.cancelTask(etlSource.getId()));
         etlSourceRepo.deleteById(id);
+        eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent("source_deleted"));
     }
 
     /**
@@ -233,6 +237,7 @@ public class SourceService
         sourceAdapterRegistry.resolveForSave(etlSource, null);
 
         EtlSource save = etlSourceRepo.save(etlSource);
+        eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent("source_created"));
         // 新采集源创建时，默认创建一个同步任务
         collectionScheduler.scheduleOrUpdateTask(etlSource);
         return save;

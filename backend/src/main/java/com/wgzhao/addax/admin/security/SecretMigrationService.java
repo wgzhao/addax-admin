@@ -3,14 +3,19 @@ package com.wgzhao.addax.admin.security;
 import com.wgzhao.addax.admin.redis.MasterElectionService;
 import com.wgzhao.addax.admin.redis.WorkerHeartbeatService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +37,7 @@ public class SecretMigrationService
 {
     public static final String HOST_ROTATE_CMD = "bin/service.sh rotate-secrets --apply";
     public static final String DOCKER_ROTATE_CMD = "docker compose exec app addax-rotate-secrets --apply";
+    public static final Duration DEFAULT_STATUS_CACHE_TTL = Duration.ofSeconds(30);
 
     private final JdbcTemplate jdbcTemplate;
     private final SecretCipher secretCipher;
@@ -41,9 +47,17 @@ public class SecretMigrationService
     private final WorkerHeartbeatService heartbeatService;
     private final MasterElectionService electionService;
     private final boolean autoMigrateEnabled;
+    private final Duration statusCacheTtl;
+    private final Clock clock;
 
     private final AtomicReference<AutoMigrationSummary> lastAutoMigration = new AtomicReference<>();
+    private final AtomicReference<CachedZeroDecryptStatus> statusCache = new AtomicReference<>();
 
+    private record CachedZeroDecryptStatus(SecretMigrationEngine.ZeroDecryptStatus status, Instant expiresAt)
+    {
+    }
+
+    @Autowired
     public SecretMigrationService(
         JdbcTemplate jdbcTemplate,
         SecretCipher secretCipher,
@@ -54,6 +68,22 @@ public class SecretMigrationService
         MasterElectionService electionService,
         Environment environment)
     {
+        this(jdbcTemplate, secretCipher, objectMapper, pluginValidator, jobCredentialInjector,
+            heartbeatService, electionService, environment, DEFAULT_STATUS_CACHE_TTL, Clock.systemUTC());
+    }
+
+    SecretMigrationService(
+        JdbcTemplate jdbcTemplate,
+        SecretCipher secretCipher,
+        ObjectMapper objectMapper,
+        PluginConfigSecretValidator pluginValidator,
+        JobCredentialInjector jobCredentialInjector,
+        WorkerHeartbeatService heartbeatService,
+        MasterElectionService electionService,
+        Environment environment,
+        Duration statusCacheTtl,
+        Clock clock)
+    {
         this.jdbcTemplate = jdbcTemplate;
         this.secretCipher = secretCipher;
         this.objectMapper = objectMapper;
@@ -62,6 +92,8 @@ public class SecretMigrationService
         this.heartbeatService = heartbeatService;
         this.electionService = electionService;
         this.autoMigrateEnabled = resolveAutoMigrateFlag(environment);
+        this.statusCacheTtl = statusCacheTtl == null ? DEFAULT_STATUS_CACHE_TTL : statusCacheTtl;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     public record AutoMigrationSummary(
@@ -96,16 +128,12 @@ public class SecretMigrationService
     }
 
     /**
-     * Strictly zero-decryption status summary for {@code GET /system/encryption-status}.
+     * Strictly zero-decryption status summary for {@code GET /system/encryption-status}, backed by
+     * a short-TTL cache (30s) so 15s frontend polling does not trigger repeated full-table scans.
      */
     public EncryptionStatusDto getEncryptionStatus()
     {
-        SecretMigrationEngine.ZeroDecryptStatus zeroDecrypt = jdbcTemplate.execute(
-            (ConnectionCallback<SecretMigrationEngine.ZeroDecryptStatus>) conn ->
-                SecretMigrationEngine.inspectStatusZeroDecrypt(conn, secretCipher, objectMapper, pluginValidator));
-        if (zeroDecrypt == null) {
-            throw new IllegalStateException("Failed to inspect encryption status");
-        }
+        SecretMigrationEngine.ZeroDecryptStatus zeroDecrypt = getCachedZeroDecryptStatus();
         return new EncryptionStatusDto(
             secretCipher.getActiveKeyFingerprint(),
             secretCipher.isPreviousKeyConfigured(),
@@ -125,14 +153,42 @@ public class SecretMigrationService
 
     /**
      * Returns IDs of non-retired tables whose {@code reader_plugin_config} or
-     * {@code writer_plugin_config} recursively contains any sensitive key. Zero decryption.
+     * {@code writer_plugin_config} recursively contains any sensitive key. Reuses the same
+     * short-TTL zero-decrypt cache as {@link #getEncryptionStatus()}.
      */
     public List<Long> findLegacyPluginSecretTableIds()
     {
-        SecretMigrationEngine.ZeroDecryptStatus status = jdbcTemplate.execute(
+        return getCachedZeroDecryptStatus().legacyPluginSecretTableIds();
+    }
+
+    public void invalidateStatusCache()
+    {
+        statusCache.set(null);
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onEncryptionStatusInvalidated(EncryptionStatusInvalidatedEvent event)
+    {
+        invalidateStatusCache();
+    }
+
+    private SecretMigrationEngine.ZeroDecryptStatus getCachedZeroDecryptStatus()
+    {
+        Instant now = clock.instant();
+        CachedZeroDecryptStatus cached = statusCache.get();
+        if (cached != null && now.isBefore(cached.expiresAt())) {
+            return cached.status();
+        }
+        SecretMigrationEngine.ZeroDecryptStatus fresh = jdbcTemplate.execute(
             (ConnectionCallback<SecretMigrationEngine.ZeroDecryptStatus>) conn ->
                 SecretMigrationEngine.inspectStatusZeroDecrypt(conn, secretCipher, objectMapper, pluginValidator));
-        return status == null ? List.of() : status.legacyPluginSecretTableIds();
+        if (fresh == null) {
+            throw new IllegalStateException("Failed to inspect encryption status");
+        }
+        if (!statusCacheTtl.isZero() && !statusCacheTtl.isNegative()) {
+            statusCache.set(new CachedZeroDecryptStatus(fresh, now.plus(statusCacheTtl)));
+        }
+        return fresh;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -198,14 +254,21 @@ public class SecretMigrationService
         }
 
         SecretMigrationEngine.MigrationReport report = jdbcTemplate.execute(
-            (ConnectionCallback<SecretMigrationEngine.MigrationReport>) conn ->
-                SecretMigrationEngine.execute(
+            (ConnectionCallback<SecretMigrationEngine.MigrationReport>) conn -> {
+                SecretMigrationEngine.MigrationReport executed = SecretMigrationEngine.execute(
                     conn,
                     secretCipher,
                     objectMapper,
                     jobCredentialInjector,
                     new SecretMigrationEngine.Options(true, SecretMigrationEngine.Scope.ALL, false)
-                ));
+                );
+                // Record the same sanitized audit event as offline CLI --apply.
+                SecretMigrationEngine.recordAuditBestEffort(
+                    conn, executed, objectMapper, System.getenv(), null,
+                    "startup-auto-migrate", "startup-auto-migrate");
+                return executed;
+            });
+        invalidateStatusCache();
         if (report != null) {
             lastAutoMigration.set(new AutoMigrationSummary(
                 Instant.now(),

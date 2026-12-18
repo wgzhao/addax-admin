@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Two-layer defense against plaintext credentials in {@code reader_plugin_config} /
@@ -71,12 +72,29 @@ public class PluginConfigSecretValidator
         long tableId,
         String tableLabel)
     {
+        return reconcileForRender(pluginConfig, rootName, () -> effectivePassword, tableId, tableLabel);
+    }
+
+    /**
+     * Lazy-decryption variant of {@link #reconcileForRender}: when {@code pluginConfig} contains
+     * no sensitive keys, {@code effectivePasswordSupplier} is never invoked, so a corrupted source
+     * or target ciphertext cannot break template rendering or {@code GET /tables/{id}/addax-job}
+     * for tables that have clean plugin configs.
+     */
+    public JsonNode reconcileForRender(
+        JsonNode pluginConfig,
+        String rootName,
+        Supplier<String> effectivePasswordSupplier,
+        long tableId,
+        String tableLabel)
+    {
         if (pluginConfig == null || pluginConfig.isNull()) {
             return pluginConfig;
         }
         if (findSensitiveKeyPaths(pluginConfig, rootName).isEmpty()) {
             return pluginConfig;
         }
+        String effectivePassword = effectivePasswordSupplier == null ? null : effectivePasswordSupplier.get();
         JsonNode copy = pluginConfig.deepCopy();
         List<String> ignoredPaths = new ArrayList<>();
         List<String> conflictPaths = new ArrayList<>();

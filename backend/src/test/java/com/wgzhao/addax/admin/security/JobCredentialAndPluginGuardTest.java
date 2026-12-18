@@ -6,6 +6,8 @@ import com.wgzhao.addax.admin.dto.AddaxJobView;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlExecution;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
+import com.wgzhao.addax.admin.redis.MasterElectionService;
+import com.wgzhao.addax.admin.redis.WorkerHeartbeatService;
 import com.wgzhao.addax.admin.repository.EtlExecutionRepo;
 import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
@@ -14,6 +16,10 @@ import com.wgzhao.addax.admin.service.JobContentService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,12 +29,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.sql.ResultSet;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,7 +48,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class JobCredentialAndPluginGuardTest
@@ -94,7 +112,7 @@ class JobCredentialAndPluginGuardTest
             () -> validator.reconcileForRender(
                 objectMapper.readTree("{\"password\":\"anything\"}"),
                 PluginConfigSecretValidator.WRITER_ROOT,
-                null,
+                (String) null,
                 42L,
                 "db.t1 -> ods.t1"));
     }
@@ -261,5 +279,114 @@ class JobCredentialAndPluginGuardTest
         when(execService.latestJobSnapshot(3L)).thenReturn(Optional.empty());
         when(execService.hasExecutions(3L)).thenReturn(true);
         assertEquals(404, assertThrows(ApiException.class, () -> controller.getAddaxJob(3L)).getCode());
+    }
+
+    @Test
+    void encryptionStatusCacheSharesScanWithinTtlAndRefreshesOnInvalidationOrExpiry()
+    {
+        SecretCipher cipher = SecretCipher.fromRawKeys(
+            "t9K4mQ8xR2vN7pL5wZ1jH6cF3bY0sD9eA4uG8nP2qX5mW7kT", null, null, null);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SecretMigrationEngine.ZeroDecryptStatus firstStatus = new SecretMigrationEngine.ZeroDecryptStatus(
+            new SecretMigrationEngine.SecretBucketStats(1, 1, 0, 0, 0, 0, 0),
+            new SecretMigrationEngine.SecretBucketStats(0, 0, 0, 0, 0, 0, 0),
+            new SecretMigrationEngine.SecretBucketStats(0, 0, 0, 0, 0, 0, 0),
+            1, List.of(101L)
+        );
+        when(jdbc.execute(any(ConnectionCallback.class))).thenReturn(firstStatus);
+
+        AtomicReference<Instant> currentInstant = new AtomicReference<>(Instant.parse("2026-12-18T10:00:00Z"));
+        Clock mutableClock = new Clock()
+        {
+            @Override
+            public ZoneId getZone()
+            {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone)
+            {
+                return this;
+            }
+
+            @Override
+            public Instant instant()
+            {
+                return currentInstant.get();
+            }
+        };
+
+        SecretMigrationService service = new SecretMigrationService(
+            jdbc, cipher, objectMapper, validator, injector,
+            mock(WorkerHeartbeatService.class), mock(MasterElectionService.class),
+            new MockEnvironment(), Duration.ofSeconds(30), mutableClock);
+
+        // Initial call populates cache; subsequent status + legacy table ID calls within 30s reuse it.
+        assertEquals(1, service.getEncryptionStatus().legacyPluginSecretTableCount());
+        currentInstant.set(currentInstant.get().plusSeconds(15));
+        assertEquals(1, service.getEncryptionStatus().legacyPluginSecretTableCount());
+        assertEquals(List.of(101L), service.findLegacyPluginSecretTableIds());
+        verify(jdbc, times(1)).execute(any(ConnectionCallback.class));
+
+        // Active invalidation event forces a fresh DB scan immediately.
+        service.onEncryptionStatusInvalidated(new EncryptionStatusInvalidatedEvent("source_updated"));
+        assertEquals(1, service.getEncryptionStatus().legacyPluginSecretTableCount());
+        verify(jdbc, times(2)).execute(any(ConnectionCallback.class));
+
+        // Advancing past 30s TTL also expires the cache.
+        currentInstant.set(currentInstant.get().plusSeconds(31));
+        assertEquals(List.of(101L), service.findLegacyPluginSecretTableIds());
+        verify(jdbc, times(3)).execute(any(ConnectionCallback.class));
+    }
+
+    @Test
+    void tempJobFileCleanerExtendsThresholdForLongRunningJobsAndProtectsActiveLeases(@TempDir Path tempDir)
+        throws Exception
+    {
+        LocalDate today = LocalDate.of(2026, 12, 18);
+        Instant now = Instant.parse("2026-12-18T12:00:00Z");
+        Path jobRoot = tempDir.resolve("job");
+        Path todayDir = jobRoot.resolve("2026-12-18");
+        Files.createDirectories(todayDir);
+
+        // max_runtime = 8h -> effective stale cutoff = max(6h, 8h + 1h) = 9h
+        Path withinRuntime = Files.writeString(todayDir.resolve("ods.t_long_20261218.json"), "{}");
+        Files.setLastModifiedTime(withinRuntime, FileTime.from(now.minus(7, ChronoUnit.HOURS)));
+
+        Path activeLeaseFile = Files.writeString(todayDir.resolve("ods.t_running_20261218.json"), "{}");
+        Files.setLastModifiedTime(activeLeaseFile, FileTime.from(now.minus(10, ChronoUnit.HOURS)));
+
+        Path orphanedStale = Files.writeString(todayDir.resolve("ods.t_orphan_20261218.json"), "{}");
+        Files.setLastModifiedTime(orphanedStale, FileTime.from(now.minus(10, ChronoUnit.HOURS)));
+
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(28_800L); // 8 hours
+        doAnswer(inv -> {
+            RowCallbackHandler handler = inv.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getString(1)).thenReturn("ods");
+            when(rs.getString(2)).thenReturn("t_running");
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(anyString(), any(RowCallbackHandler.class));
+
+        TempJobFileCleaner cleaner = new TempJobFileCleaner(6, jdbc);
+        assertEquals(Duration.ofHours(9), cleaner.resolveEffectiveStaleAge());
+
+        int removed = cleaner.cleanup(jobRoot, today, now);
+        assertEquals(1, removed);
+        assertTrue(Files.exists(withinRuntime), "File within max_runtime + 1h must survive");
+        assertTrue(Files.exists(activeLeaseFile), "File belonging to active running lease must survive");
+        assertFalse(Files.exists(orphanedStale), "Orphaned file older than effective threshold must be cleaned");
+
+        // Fail-safe: if active running leases query fails, today's dir must be skipped completely.
+        Path anotherStale = Files.writeString(todayDir.resolve("ods.t_stale2_20261218.json"), "{}");
+        Files.setLastModifiedTime(anotherStale, FileTime.from(now.minus(12, ChronoUnit.HOURS)));
+        doThrow(new RuntimeException("DB unavailable"))
+            .when(jdbc).query(anyString(), any(RowCallbackHandler.class));
+
+        assertEquals(0, cleaner.cleanup(jobRoot, today, now));
+        assertTrue(Files.exists(anotherStale), "Today's files must be preserved when running lease query fails");
     }
 }

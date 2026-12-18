@@ -270,11 +270,10 @@ public class JobContentService
         if (writerConfig == null || writerConfig.isNull()) {
             return job;
         }
-        String effectiveTargetPassword = resolveEffectiveWriterPassword(etlTable);
         writerConfig = pluginConfigSecretValidator.reconcileForRender(
             writerConfig,
             PluginConfigSecretValidator.WRITER_ROOT,
-            effectiveTargetPassword,
+            () -> resolveEffectiveWriterPassword(etlTable),
             etlTable.getId(),
             tableLabel(etlTable)
         );
@@ -459,7 +458,7 @@ public class JobContentService
             JsonNode sanitizedReaderConfig = pluginConfigSecretValidator.reconcileForRender(
                 table.getReaderPluginConfig(),
                 PluginConfigSecretValidator.READER_ROOT,
-                credentialCipherService.decryptSourcePassword(table),
+                () -> credentialCipherService.decryptSourcePassword(table),
                 table.getId(),
                 tableLabel(table)
             );

@@ -1,9 +1,12 @@
 package com.wgzhao.addax.admin.security;
 
+import com.wgzhao.addax.admin.common.Constants;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +17,8 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -21,18 +26,32 @@ import java.util.stream.Stream;
  *
  * <p>Normal executions delete their {@code 0600} temp file immediately inside {@code finally}.
  * This cleaner runs once at startup and daily after day-cut to sweep historical date directories
- * and stale files in today's directory that exceed the maximum runtime window.</p>
+ * and stale files in today's directory. To avoid deleting temp files of legitimate long-running
+ * jobs, the stale threshold is always {@code max(configuredMaxAge, longestActiveMaxRuntime + 1h)},
+ * and any file matching a table with an active {@code running} lease in {@code etl_job_queue} is
+ * skipped.</p>
  */
 @Component
 @Slf4j
 public class TempJobFileCleaner
 {
-    private final Duration maxStaleAge;
+    static final Duration RUNTIME_SAFETY_MARGIN = Duration.ofHours(1);
 
+    private final Duration configuredMaxStaleAge;
+    private final JdbcTemplate jdbcTemplate;
+
+    @Autowired
     public TempJobFileCleaner(
-        @Value("${addax.job-temp-max-age-hours:6}") long maxAgeHours)
+        @Value("${addax.job-temp-max-age-hours:6}") long maxAgeHours,
+        @Autowired(required = false) JdbcTemplate jdbcTemplate)
     {
-        this.maxStaleAge = Duration.ofHours(Math.max(1L, maxAgeHours));
+        this.configuredMaxStaleAge = Duration.ofHours(Math.max(1L, maxAgeHours));
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public TempJobFileCleaner(long maxAgeHours)
+    {
+        this(maxAgeHours, null);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -54,7 +73,9 @@ public class TempJobFileCleaner
         }
         int deleted = 0;
         String todayName = today.toString();
-        Instant staleCutoff = now.minus(maxStaleAge);
+        Duration effectiveStaleAge = resolveEffectiveStaleAge();
+        Instant staleCutoff = now.minus(effectiveStaleAge);
+        ActiveRunSnapshot activeRuns = loadActiveRunningPrefixes();
 
         try (Stream<Path> entries = Files.list(jobRoot)) {
             for (Path entry : entries.toList()) {
@@ -63,14 +84,22 @@ public class TempJobFileCleaner
                     boolean isPastDateDir = isDateDirectoryBefore(dirName, today);
                     boolean isTodayDir = todayName.equals(dirName);
                     if (isPastDateDir) {
-                        deleted += deleteJsonFiles(entry, null);
+                        deleted += deleteJsonFiles(entry, null, activeRuns.prefixes());
                         deleteDirIfEmpty(entry);
                     }
                     else if (isTodayDir) {
-                        deleted += deleteJsonFiles(entry, staleCutoff);
+                        if (activeRuns.querySucceeded()) {
+                            deleted += deleteJsonFiles(entry, staleCutoff, activeRuns.prefixes());
+                        }
+                        else {
+                            log.warn("Skipping today's temp job directory cleanup because active running leases could not be queried");
+                        }
                     }
                 }
-                else if (entry.getFileName().toString().endsWith(".json") && isOlderThan(entry, staleCutoff)) {
+                else if (entry.getFileName().toString().endsWith(".json")
+                    && activeRuns.querySucceeded()
+                    && !isProtectedFile(entry, activeRuns.prefixes())
+                    && isOlderThan(entry, staleCutoff)) {
                     if (deleteQuietly(entry)) {
                         deleted++;
                     }
@@ -87,12 +116,67 @@ public class TempJobFileCleaner
         return deleted;
     }
 
-    private int deleteJsonFiles(Path dir, Instant olderThanOrNull)
+    Duration resolveEffectiveStaleAge()
+    {
+        long maxRuntimeSeconds = Constants.ADDAX_EXECUTE_TIME_OUT_SECONDS;
+        if (jdbcTemplate != null) {
+            try {
+                Long dbMax = jdbcTemplate.queryForObject(
+                    "SELECT MAX(max_runtime) FROM public.etl_table WHERE retired_at IS NULL AND max_runtime IS NOT NULL",
+                    Long.class);
+                if (dbMax != null && dbMax > maxRuntimeSeconds) {
+                    maxRuntimeSeconds = dbMax;
+                }
+            }
+            catch (Exception ex) {
+                log.warn("Could not query max_runtime from etl_table; falling back to default timeout: {}",
+                    ex.getMessage());
+            }
+        }
+        Duration runtimeBased = Duration.ofSeconds(maxRuntimeSeconds).plus(RUNTIME_SAFETY_MARGIN);
+        return configuredMaxStaleAge.compareTo(runtimeBased) >= 0 ? configuredMaxStaleAge : runtimeBased;
+    }
+
+    private record ActiveRunSnapshot(boolean querySucceeded, Set<String> prefixes)
+    {
+    }
+
+    private ActiveRunSnapshot loadActiveRunningPrefixes()
+    {
+        if (jdbcTemplate == null) {
+            return new ActiveRunSnapshot(true, Set.of());
+        }
+        try {
+            Set<String> prefixes = new HashSet<>();
+            jdbcTemplate.query(
+                "SELECT DISTINCT t.target_db, t.target_table "
+                    + "FROM public.etl_job_queue q "
+                    + "JOIN public.etl_table t ON t.id = q.tid "
+                    + "WHERE q.status = 'running' AND (q.lease_until IS NULL OR q.lease_until > CURRENT_TIMESTAMP)",
+                rs -> {
+                    String db = rs.getString(1);
+                    String table = rs.getString(2);
+                    if (db != null && table != null) {
+                        prefixes.add(db + "." + table + "_");
+                    }
+                });
+            return new ActiveRunSnapshot(true, prefixes);
+        }
+        catch (Exception ex) {
+            log.warn("Could not query running leases from etl_job_queue: {}", ex.getMessage());
+            return new ActiveRunSnapshot(false, Set.of());
+        }
+    }
+
+    private int deleteJsonFiles(Path dir, Instant olderThanOrNull, Set<String> activePrefixes)
     {
         int removed = 0;
         try (Stream<Path> files = Files.list(dir)) {
             for (Path file : files.toList()) {
                 if (!Files.isRegularFile(file) || !file.getFileName().toString().endsWith(".json")) {
+                    continue;
+                }
+                if (isProtectedFile(file, activePrefixes)) {
                     continue;
                 }
                 if (olderThanOrNull == null || isOlderThan(file, olderThanOrNull)) {
@@ -106,6 +190,20 @@ public class TempJobFileCleaner
             log.warn("Failed to clean temporary job directory {}: {}", dir, ex.getMessage());
         }
         return removed;
+    }
+
+    private static boolean isProtectedFile(Path file, Set<String> activePrefixes)
+    {
+        if (activePrefixes == null || activePrefixes.isEmpty()) {
+            return false;
+        }
+        String name = file.getFileName().toString();
+        for (String prefix : activePrefixes) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isDateDirectoryBefore(String name, LocalDate today)
