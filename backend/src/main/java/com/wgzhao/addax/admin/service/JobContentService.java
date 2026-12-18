@@ -7,13 +7,20 @@ import com.wgzhao.addax.admin.common.JourKind;
 import com.wgzhao.addax.admin.common.TableStatus;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.event.SourceUpdatedEvent;
+import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.model.EtlJob;
 import com.wgzhao.addax.admin.model.EtlJour;
+import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlJobRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
+import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
+import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
+import com.wgzhao.addax.admin.security.PluginSecretConflictException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -66,6 +73,10 @@ public class JobContentService
     private final CalendarService calendarService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final CollectionScopeService collectionScopeService;
+    private final EtlTargetRepo etlTargetRepo;
+    private final CredentialCipherService credentialCipherService;
+    private final PluginConfigSecretValidator pluginConfigSecretValidator;
+    private final JobCredentialInjector jobCredentialInjector;
 
     /**
      * 获取指定采集表的采集任务模板内容
@@ -104,6 +115,41 @@ public class JobContentService
             return null;
         }
         return buildJob(etlTable, context, clock, persist ? null : context.effective(), persist);
+    }
+
+    /**
+     * Resolves a validated placeholder template from cache, or renders and persists one on demand
+     * using the same rules as {@link com.wgzhao.addax.admin.service.impl.EtlExecutionPipeline}.
+     * Used by {@code GET /tables/{id}/addax-job} when a table has never executed yet (e.g. right
+     * after V0013 purged legacy plaintext caches).
+     */
+    public String resolveOrRenderPlaceholderTemplate(long tid)
+    {
+        VwEtlTableWithSource etlTable = vwEtlTableWithSourceRepo.findById(tid)
+            .orElseThrow(() -> new ApiException(404, "Table not found"));
+        LocalDateTime clock = LocalDateTime.now();
+        RunDateContext context = calendarService.contextForTable(
+            etlTable.getCalendar(), clock.toLocalDate(), clock.toLocalTime());
+        if (isCacheValid(tid, context.effective(), etlTable.getCalendar())) {
+            String cached = getJobContent(tid);
+            if (jobCredentialInjector.validateCachedTemplate(cached).valid()) {
+                return cached;
+            }
+        }
+        try {
+            return buildJob(etlTable, context, clock, null, true);
+        }
+        catch (ApiException ex) {
+            throw ex;
+        }
+        catch (IncrementalPositionUnavailableException ex) {
+            throw new ApiException(400, ex.getMessage());
+        }
+        catch (RuntimeException ex) {
+            String msg = ex.getMessage() == null || ex.getMessage().isBlank()
+                ? "按需生成采集任务模板失败" : ex.getMessage();
+            throw new ApiException(500, "生成采集任务模板失败: " + msg);
+        }
     }
 
     private String buildJob(VwEtlTableWithSource etlTable, RunDateContext context, LocalDateTime clock,
@@ -224,6 +270,14 @@ public class JobContentService
         if (writerConfig == null || writerConfig.isNull()) {
             return job;
         }
+        String effectiveTargetPassword = resolveEffectiveWriterPassword(etlTable);
+        writerConfig = pluginConfigSecretValidator.reconcileForRender(
+            writerConfig,
+            PluginConfigSecretValidator.WRITER_ROOT,
+            effectiveTargetPassword,
+            etlTable.getId(),
+            tableLabel(etlTable)
+        );
         try {
             JsonNode root = objectMapper.readTree(job);
             JsonNode contentNode = root.path("job").path("content");
@@ -234,10 +288,35 @@ public class JobContentService
             mergeConfigToParameter(contentObject, "writer", writerConfig, etlTable.getId());
             return objectMapper.writeValueAsString(root);
         }
+        catch (PluginSecretConflictException ex) {
+            throw ex;
+        }
         catch (Exception ex) {
             log.warn("Failed to merge writer plugin config, tid={}", etlTable.getId(), ex);
             return job;
         }
+    }
+
+    private String resolveEffectiveWriterPassword(VwEtlTableWithSource etlTable)
+    {
+        if (etlTable == null || etlTable.getTargetId() == null) {
+            return null;
+        }
+        // HDFS writers have no managed writer password slot; only RDBMS/Doris writers carry one.
+        if (targetAdapterRegistry.resolve(etlTable).getFamily() == TargetFamily.HDFS) {
+            return null;
+        }
+        EtlTarget target = etlTargetRepo.findById(etlTable.getTargetId()).orElse(null);
+        return target == null ? null : credentialCipherService.extractTargetPasswordPlain(target);
+    }
+
+    private static String tableLabel(VwEtlTableWithSource etlTable)
+    {
+        if (etlTable == null) {
+            return "";
+        }
+        return etlTable.getSourceDb() + "." + etlTable.getSourceTable()
+            + " -> " + etlTable.getTargetDb() + "." + etlTable.getTargetTable();
     }
 
     private void mergeConfigToParameter(ObjectNode contentObject, String pluginName, JsonNode customConfig, Long tableId)
@@ -377,7 +456,14 @@ public class JobContentService
         ObjectNode reader = adapter.buildReaderJob(table, context);
         if (reader.get("parameter") instanceof ObjectNode parameter)
         {
-            adapter.mergeReaderPluginConfig(parameter, table.getReaderPluginConfig(), table, dateValues);
+            JsonNode sanitizedReaderConfig = pluginConfigSecretValidator.reconcileForRender(
+                table.getReaderPluginConfig(),
+                PluginConfigSecretValidator.READER_ROOT,
+                credentialCipherService.decryptSourcePassword(table),
+                table.getId(),
+                tableLabel(table)
+            );
+            adapter.mergeReaderPluginConfig(parameter, sanitizedReaderConfig, table, dateValues);
         }
         return reader.toString();
     }

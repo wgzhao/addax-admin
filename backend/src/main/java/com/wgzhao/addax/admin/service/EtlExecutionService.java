@@ -9,12 +9,9 @@ import com.wgzhao.addax.admin.model.EtlColumn;
 import com.wgzhao.addax.admin.model.EtlExecution;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlExecutionRepo;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,6 +39,7 @@ public class EtlExecutionService
     private final EtlExecutionRepo executionRepo;
     private final ColumnMappingService columnMappingService;
     private final ObjectMapper objectMapper;
+    private final JobCredentialInjector jobCredentialInjector;
 
     @Transactional
     public EtlExecution start(VwEtlTableWithSource table, String job,
@@ -71,14 +69,19 @@ public class EtlExecutionService
         execution.setTargetName(table.getTargetName());
         execution.setStatus(RUNNING);
         execution.setStartedAt(LocalDateTime.now());
+        // Redact once and derive job_digest from that single redacted JSON so secrets never reach
+        // etl_execution and job_digest matches config_snapshot.execution.jobDigest identically.
+        String redactedJob = (job == null || job.isBlank()) ? job : jobCredentialInjector.redactJobJson(job);
+        String jobDigest = (redactedJob == null || redactedJob.isBlank())
+            ? null : JobCredentialInjector.sha256(redactedJob);
         execution.setSnapshotVersion(SNAPSHOT_VERSION);
-        execution.setJobDigest(job == null ? null : sha256(job));
-        execution.setJobSnapshot(job);
+        execution.setJobDigest(jobDigest);
+        execution.setJobSnapshot(redactedJob);
         // The report arrives on a separate HTTP request with no authenticated identity. A per-attempt
         // token carried in addax's jobName is the only thing that proves the caller is the process
         // this execution launched.
         execution.setReportToken(UUID.randomUUID().toString().replace("-", ""));
-        execution.setConfigSnapshot(buildSnapshot(table, mappings, job, bizDate, contractReport));
+        execution.setConfigSnapshot(buildSnapshot(table, mappings, redactedJob, jobDigest, bizDate, contractReport));
         return executionRepo.save(execution);
     }
 
@@ -179,7 +182,7 @@ public class EtlExecutionService
     }
 
     private JsonNode buildSnapshot(VwEtlTableWithSource table,
-        List<ColumnMappingService.ResolvedColumnMapping> mappings, String job,
+        List<ColumnMappingService.ResolvedColumnMapping> mappings, String redactedJob, String jobDigest,
         LocalDate bizDate, TargetContractReport contractReport)
     {
         ObjectNode root = objectMapper.createObjectNode();
@@ -233,22 +236,10 @@ public class EtlExecutionService
 
         ObjectNode executionNode = root.putObject("execution");
         executionNode.put("bizDate", bizDate.toString());
-        executionNode.put("jobPresent", job != null && !job.isBlank());
-        if (job != null) {
-            executionNode.put("jobDigest", sha256(job));
+        executionNode.put("jobPresent", redactedJob != null && !redactedJob.isBlank());
+        if (jobDigest != null) {
+            executionNode.put("jobDigest", jobDigest);
         }
         return root;
-    }
-
-    private String sha256(String value)
-    {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        }
-        catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is unavailable", e);
-        }
     }
 }

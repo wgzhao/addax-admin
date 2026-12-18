@@ -1,6 +1,7 @@
 package com.wgzhao.addax.admin;
 
 import com.wgzhao.addax.admin.cli.PasswordResetCli;
+import com.wgzhao.addax.admin.cli.RotateSecretsCli;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableAsync;
@@ -19,6 +20,9 @@ public class AdminApplication
         // bind HTTP ports, run Flyway, connect to Redis, or start schedulers.
         if (PasswordResetCli.isResetPasswordCommand(args)) {
             System.exit(PasswordResetCli.run(args));
+        }
+        if (RotateSecretsCli.isRotateSecretsCommand(args)) {
+            System.exit(RotateSecretsCli.run(args));
         }
         // 柜台交易日历的服务器只下发叶子证书、不带中间 CA，JVM 默认不会按 AIA 扩展去补（curl 会），
         // 握手就会失败在 PKIX path building。这个开关让 JDK 自动补齐中间证书，不放松任何校验；
