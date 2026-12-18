@@ -216,6 +216,45 @@ docker compose exec redis redis-cli ping
 
 如果取不到最大值或字段类型不兼容，系统会回退为 `1=1` 并向服务日志写入一条 WARN。检查目标端上一业务日期分区、字段类型和字段名。
 
+## 凭据加密与密钥轮换
+
+### 启动失败：缺少或弱 `ADDAX_SECRET_KEY`（Fail-Closed）
+
+应用启动时会强制校验 `ADDAX_SECRET_KEY`（必填、非占位符、至少 32 字符、非低熵弱值，且不能与 `ADDAX_SECRET_KEY_PREVIOUS` 相同）。处理方式：
+
+1. 使用 `openssl rand -base64 32` 生成强随机密钥（切勿使用示例中的 `CHANGE_ME*` 或重复字符）。
+2. 写入 `.env`（Docker）或 `config/env.sh`（主机部署，并 `chmod 600 config/env.sh`），多节点保持一致。
+3. 妥善独立于数据库备份保管密钥，然后重启服务。
+
+### 「系统状态」页提示 HA 多节点密钥指纹漂移
+
+当「系统状态 → 凭据加密状态」卡片或「集群节点」表出现「指纹漂移」告警，说明在线节点的 `ADDAX_SECRET_KEY` 不一致：
+
+1. 检查每个节点的 `.env` / `config/env.sh` 中 `ADDAX_SECRET_KEY`（以及轮换期的 `ADDAX_SECRET_KEY_PREVIOUS`）是否完全一致。
+2. 统一配置后重启落后的节点，确认「系统状态」页所有在线节点显示相同的 8 位指纹。
+3. 在全集群指纹一致后再执行 `rotate-secrets --apply`。
+
+### 单条凭据解密失败三类错误定位与修复
+
+单条密文异常被隔离在记录级别，不会导致整个应用崩溃。日志与接口会返回资源类型、ID、对象名称与 8 位密文指纹（绝不输出明文、密钥或密文主体）：
+
+| 错误类别 | 典型原因 | 修复步骤 |
+| --- | --- | --- |
+| `KEY_MISMATCH`（未知密钥指纹） | 密钥被意外更换、误删 `ADDAX_SECRET_KEY_PREVIOUS`，或恢复了其他环境的数据库备份 | 核对报错中的 8 位指纹，找回对应旧密钥填入 `ADDAX_SECRET_KEY_PREVIOUS` 后执行 `rotate-secrets --apply`；若旧密钥已永久丢失，请在管理界面重新输入该源/目标/告警通道密码并保存覆盖 |
+| `CIPHERTEXT_CORRUPTED`（密文损坏或认证失败） | 数据库手工改写截断密文，或密文前缀/载荷被篡改 | 通过报错中的对象类型与 ID 打开对应采集源、目标端或告警通道编辑页，重新输入正确密码并保存覆盖（保存时会安全覆盖损坏密文） |
+| `UNSUPPORTED_CIPHER_VERSION`（未知密文版本） | 低版本节点尝试读取高版本写入的 `enc:vN:` 密文（如误操作新旧混跑） | 立即停止低版本节点并统一升级到目标版本，禁止新旧版本节点混跑 |
+
+### 插件配置含敏感键导致采集表渲染失败
+
+自本版本起，`reader_plugin_config` 与 `writer_plugin_config` 禁止包含 `password`、`accessKey`、`secretKey`、`token` 等敏感凭据键：
+
+- **保存时被拦截（HTTP 400）**：前端与后端会列出具体违规键路径（如 `writer_plugin_config.password`）。请删除插件配置中的敏感键，将密码统一填写到「采集源」或「目标端」的密码栏。
+- **历史表渲染被拒（仅影响该表）**：若历史表在升级前已写入与源/目标当前密码不同的敏感键，任务渲染会拒绝生成并保留清晰错误指引（不会污染其他表）。可在「系统状态 → 凭据加密状态」卡片点击「查看含敏感键的采集表」直达受影响列表，逐表移除违规键后重试。
+
+### 执行 `--scrub-job-snapshots --apply` 后历史执行 `jobDigest` 发生变化
+
+执行 `rotate-secrets --scrub-job-snapshots --apply` 会不可逆地脱敏历史 `etl_execution.job_snapshot`，并基于脱敏后的 JSON 同步重算更新 `job_digest` 与 `config_snapshot.execution.jobDigest`（以消除旧明文哈希被离线爆破的风险）。因此，**清洗完成后历史执行记录的 `jobDigest` 与清洗前不同属于预期行为，并非作业被篡改**。
+
 ## 认证与前端
 
 ### JWT 认证错误

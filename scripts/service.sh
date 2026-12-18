@@ -185,6 +185,15 @@ reset_password() {
     java $JAVA_OPTS -cp "${JAR_MAIN}" org.springframework.boot.loader.launch.PropertiesLauncher --reset-password "$@"
 }
 
+rotate_secrets() {
+    [ -f "$ENV_FILE" ] && . "$ENV_FILE"
+    if [ -z "$JAR_MAIN" ] || [ ! -f "$JAR_MAIN" ]; then
+        echo "Error: cannot find $APP_NAME jar in $LIB_DIR." >&2
+        return 1
+    fi
+    java $JAVA_OPTS -cp "${JAR_MAIN}" org.springframework.boot.loader.launch.PropertiesLauncher --rotate-secrets "$@"
+}
+
 case "$1" in
     start)
         start
@@ -203,8 +212,12 @@ case "$1" in
         shift
         reset_password "$@"
         ;;
+    rotate-secrets)
+        shift
+        rotate_secrets "$@"
+        ;;
     *)
-        echo "Usage: $0 {start|stop|restart|status|reset-password [username] [--password-stdin]}"
+        echo "Usage: $0 {start|stop|restart|status|reset-password [username] [--password-stdin]|rotate-secrets [--dry-run|--apply] [--scope=all|source|target|alert] [--scrub-job-snapshots] [--json]}"
         exit 1
         ;;
 esac

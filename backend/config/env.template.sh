@@ -24,8 +24,16 @@ export REDIS_DB="0"
 # 日志目录跟随应用目录；service.sh 会把该值传给 -Dlogging.file.path
 export LOG_DIR="${APP_HOME:-/opt/app/addax-admin}/logs"
 
-# 生产环境必须设置为独立随机值，deploy/install.sh 首次安装会自动生成。
+# 生产环境必须设置为独立强随机值（至少 32 字符，不可使用占位符或弱值）。
+# deploy/install.sh 首次安装会自动生成 JWT_SECRET 与 ADDAX_SECRET_KEY 并设置 env.sh 权限为 600。
+# 多节点部署时所有节点必须使用相同的 ADDAX_SECRET_KEY，并与数据库备份分开离线保管。
 # export JWT_SECRET=""
+# export ADDAX_SECRET_KEY=""
+# 密钥轮换期旧主密钥（平时留空；轮换并执行 bin/service.sh rotate-secrets --apply 后清空）
+# export ADDAX_SECRET_KEY_PREVIOUS=""
+# 启动时是否自动迁移存量明文与旧密文（默认 false；推荐通过 bin/service.sh rotate-secrets --apply 离线执行）
+# export ADDAX_SECRET_AUTO_MIGRATE="false"
+# [已废弃] 仅用于存量 v1: 告警密文只读解密迁移；新写入统一使用 ADDAX_SECRET_KEY
 # export ALERT_SECRET_KEY=""
 
 # 其他可选覆盖

@@ -62,9 +62,9 @@ sudo sh deploy/install.sh --no-frontend     # 前后端分离部署，只装后�
 
 脚本行为：
 
-- 首次安装会复制配置模板，并生成随机的 `JWT_SECRET` 与 `ALERT_SECRET_KEY`；
+- 首次安装会复制配置模板，自动生成随机的 `JWT_SECRET` 与 `ADDAX_SECRET_KEY`，并将 `config/env.sh` 权限设为 `0600`；
 - 重复执行即为升级：替换 jar 与前端文件，**不覆盖** `config/env.sh`、`config/application.properties`，
-  **不修改** `drivers/`、`job/`、`logs/`；
+  **不修改** `drivers/`、`job/`、`logs/`；若已有 `config/env.sh` 尚未配置 `ADDAX_SECRET_KEY`，安装脚本会提示补写命令；
 - 旧 jar 保留为 `lib/addax-admin-*.jar.before-<时间戳>`，回滚时改回文件名即可；
 - 有 root 权限时处理运行账号、写入并启用 systemd 单元，但不会自动启动服务。
 
@@ -119,8 +119,13 @@ export REDIS_DB="0"
 # export WEIGHT="1.0"  # 可选回退值；优先使用系统配置中的节点权重
 ```
 
-- `JWT_SECRET`、`ALERT_SECRET_KEY` 由 `install.sh` 首次安装时生成，不要随意修改：前者会使所有登录失效，
-  后者会使已保存的告警通道密钥无法解密。
+- `JWT_SECRET`、`ADDAX_SECRET_KEY` 由 `install.sh` 首次安装时生成并限制 `config/env.sh` 为 `0600`，不要随意修改：前者会使所有登录失效，后者用于统一加密采集源、目标端与告警通道凭据（应独立于数据库备份保管；轮换密钥时请使用 `ADDAX_SECRET_KEY_PREVIOUS` 与 `bin/service.sh rotate-secrets --apply`）。
+- 已有环境升级前若 `config/env.sh` 尚无 `ADDAX_SECRET_KEY`，需先补写并收口权限（多节点必须一致）：
+
+  ```bash
+  printf "\nexport ADDAX_SECRET_KEY='%s'\n" "$(openssl rand -base64 32)" >> /opt/app/addax-admin/config/env.sh
+  chmod 600 /opt/app/addax-admin/config/env.sh
+  ```
 - `LOG_DIR` 默认跟随应用目录，一般无需修改。
 - 后端端口默认 `50601`，可用 `export SERVER_PORT=...` 覆盖。
 
@@ -198,4 +203,5 @@ Addax Admin 采用 sharing-nothing 架构：多个节点连接同一套 PostgreS
 | 前端 404 / 白屏 | `root` 是否指向 `frontend/` 内容所在目录，且升级时已整体替换 |
 | 数据库迁移失败 | 查看日志中的 SQL 错误；结构变更前先备份数据库 |
 | 采集写 HDFS 报权限不足 | 服务账号（`service user`）没有目标路径写权限；用 `--user hive`（或实际有权限的账号）重装，或在 HDFS 侧授权 |
-| 告警通道密钥无法解密 | `ALERT_SECRET_KEY` 被修改；改回原值或重新保存通道配置 |
+| 启动失败提示缺少或弱 `ADDAX_SECRET_KEY` | 在 `config/env.sh` 补写强随机 `ADDAX_SECRET_KEY`（`openssl rand -base64 32`）并执行 `chmod 600 config/env.sh` |
+| 单条源/目标/告警密文无法解密 | `ADDAX_SECRET_KEY` 与密文指纹不匹配或密文损坏；按日志提示的对象 ID 与指纹核对密钥，或参考《故障排查》 |

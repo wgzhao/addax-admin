@@ -84,6 +84,95 @@ yarn install
 yarn build
 ```
 
+## 凭据落库加密与密钥轮换升级说明
+
+本版本引入统一凭据落库加密（`ADDAX_SECRET_KEY`、AES-256-GCM `enc:v2:`）、数据库迁移 `V0013`（扩宽 `etl_source.pass` 为 `text`、清空旧 `etl_job` 明文缓存并重建 `vw_etl_table_with_source`）、作业占位符延迟注入、执行快照自动脱敏，以及离线工具 `rotate-secrets`。
+
+### 1. 强制停机升级顺序（禁止新旧版本混跑）
+
+本版本为**单向不可逆停机升级**，旧版本节点无法解析 `enc:v2:` 密文与新接口契约，严禁滚动升级或新旧节点混跑。所有节点必须按以下顺序操作：
+
+1. **备份数据库**：先停止全部节点的调度或等待运行中任务结束，执行 `pg_dump` 完整备份：
+
+   ```bash
+   # Docker
+   docker compose exec postgres pg_dump -U addax_admin addax_admin > backup-pre-enc-$(date +%F).sql
+   ```
+
+   > **关键安全提醒（并列落实）**：
+   > - **密钥必须独立于数据库备份保管**：请将生成的 `ADDAX_SECRET_KEY` 保存在独立密钥库/密码管理器中，严禁与数据库备份存放在同一位置；丢失密钥将导致加密凭据永久无法解密。
+   > - **升级前 `pg_dump` 备份仍含历史明文**：升级前导出的逻辑备份文件中仍包含存量明文密码与旧执行快照，请在确认升级稳定且超出回滚窗口后，按组织备份保留期限妥善清理或过期销毁。
+
+2. **停止全部旧版本节点**（单节点与多节点均需全部停止）。
+3. **注入统一主密钥 `ADDAX_SECRET_KEY`**（至少 32 字符高熵随机值；多节点必须配置**完全相同**的密钥；若存量库有旧 `v1:` 告警通道，请保留原 `ALERT_SECRET_KEY` 直至第 6 步迁移完成）：
+   - **Docker 部署**：在 `.env` 中设置 `ADDAX_SECRET_KEY` 并收口权限：
+
+     ```bash
+     printf "\nADDAX_SECRET_KEY=%s\nADDAX_SECRET_AUTO_MIGRATE=false\n" "$(openssl rand -base64 32)" >> .env
+     chmod 600 .env
+     ```
+
+   - **主机发行包 / 源码部署**：`install.sh` 升级不会覆盖既有 `config/env.sh`，需手工补写并设置 `0600` 权限：
+
+     ```bash
+     printf "\nexport ADDAX_SECRET_KEY='%s'\nexport ADDAX_SECRET_AUTO_MIGRATE='false'\n" "$(openssl rand -base64 32)" >> /opt/app/addax-admin/config/env.sh
+     chmod 600 /opt/app/addax-admin/config/env.sh
+     ```
+
+4. **升级全部节点镜像/发行包与前端并统一启动**：
+   - 首个启动的新节点会在单事务内自动执行 `V0013`（扩列、清空旧 `etl_job`、重建视图）；
+   - 此时存量明文源/目标密码与 `v1:` 告警密文保持只读兼容，不会阻塞业务。
+5. **离线演练与加密迁移存量凭据**（默认 `--dry-run` 不写库，确认计数后再 `--apply`）：
+
+   ```bash
+   # 主机部署
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets --apply
+
+   # Docker 部署
+   docker compose exec app addax-rotate-secrets
+   docker compose exec app addax-rotate-secrets --apply
+   ```
+
+6. **登录「系统状态」页核验**：使用 `admin` 账号打开「系统状态 → 凭据加密状态」卡片，确认待迁移明文、历史 `v1:` 告警与旧密钥计数均为 `0`，多节点指纹一致。若卡片提示「含敏感键的采集表 > 0」，点击直达筛选入口逐表移除自定义插件配置中的敏感键。
+7. （可选）**清理历史执行快照明文**：新执行快照会自动递归脱敏；历史存量 `etl_execution.job_snapshot` 默认保持只读，如需原地脱敏清洗，可执行：
+
+   ```bash
+   # 先演练查看受影响的历史快照条数
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets --scrub-job-snapshots
+   # 确认已备份并理解不可逆影响后执行落库清洗
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets --scrub-job-snapshots --apply
+   ```
+
+   > **不可逆与摘要变化提示**：`--scrub-job-snapshots --apply` 会**不可逆地**将历史快照中的敏感键值替换为 `"[REDACTED]"`，并基于脱敏后的 JSON 同步重算更新 `job_digest` 与 `config_snapshot.execution.jobDigest`（消除明文哈希离线爆破风险）。**清洗后历史执行 `jobDigest` 发生变化属于预期行为，并非作业被篡改**。若历史 `pg_dump` 仍留存明文，同样需按保留期限销毁。
+
+### 2. 固定回滚顺序
+
+若升级后需要回退到旧版本，必须严格按以下顺序操作（旧版本无法解密 `enc:v2:`，切勿只回退代码而不恢复数据库）：
+
+1. 停止全部新版本节点。
+2. 将应用镜像/jar 与前端静态文件切回旧版本。
+3. 使用升级前备份恢复数据库（`psql < backup-pre-enc-YYYY-MM-DD.sql`）。
+4. 启动旧版本节点并核对日志与业务状态。
+
+### 3. 密钥轮换五步标准流程
+
+日常定期轮换或怀疑密钥泄露时，使用双密钥无损轮换（全程无需重启停服超过单次滚动配置变更窗口，且命令幂等）：
+
+1. **生成新主密钥**：`openssl rand -base64 32`（离线记录并独立保管）。
+2. **双密钥配置同步到全部节点**：把当前主密钥移入 `ADDAX_SECRET_KEY_PREVIOUS`，把新密钥填入 `ADDAX_SECRET_KEY`，重启全部节点使集群加载同一对 `(active, previous)` 密钥（新写入立即使用新密钥，旧密文自动回退 `previous` 解密）。
+3. **验证集群指纹一致**：在「系统状态」页确认所有在线节点的 `secretKeyFingerprint` 均已更新为新指纹、无「指纹漂移」告警。
+4. **执行离线重加密**：在任一节点先演练后落库执行全量重加密：
+
+   ```bash
+   # 主机部署（Docker 替换为 docker compose exec app addax-rotate-secrets）
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets
+   sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets --apply
+   ```
+
+   确认退出码为 `0` 且 `previousKeyCount == 0`。
+5. **下线旧密钥**：从所有节点的 `.env` / `config/env.sh` 中清空 `ADDAX_SECRET_KEY_PREVIOUS` 并重启节点，在「系统状态」页确认「旧密钥未配置」且全部对象使用当前密钥指纹。
+
 ## v4.8.0 升级说明
 
 ### 无数据库迁移

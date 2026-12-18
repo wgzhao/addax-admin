@@ -79,8 +79,8 @@ sudo sh deploy/install.sh --no-frontend     # 前后端分离部署，只装后�
 
 脚本行为：
 
-- 首次安装复制配置模板，并生成随机的 `JWT_SECRET` 与 `ALERT_SECRET_KEY`；
-- 重复执行即为升级：替换 jar 和前端文件，不覆盖 `config/env.sh`、`config/application.properties`，不修改 `drivers/`、`job/`、`logs/`；
+- 首次安装复制配置模板，自动生成随机的 `JWT_SECRET` 与 `ADDAX_SECRET_KEY`，并将 `config/env.sh` 权限收口为 `0600`；
+- 重复执行即为升级：替换 jar 和前端文件，不覆盖 `config/env.sh`、`config/application.properties`，不修改 `drivers/`、`job/`、`logs/`；若已有 `config/env.sh` 缺少 `ADDAX_SECRET_KEY`，会打印补写命令提示；
 - 旧 jar 保留为 `lib/addax-admin-*.jar.before-<时间戳>`，回滚时改回文件名即可；
 - 有 root 权限时处理运行账号、写入并启用 systemd 单元，但不会自动启动服务。
 
@@ -122,7 +122,14 @@ export REDIS_DB="0"
 # export WEIGHT="1.0"  # 可选回退值；优先使用系统配置中的节点权重
 ```
 
-- `JWT_SECRET`、`ALERT_SECRET_KEY` 由 `install.sh` 首次安装时生成，不要随意修改：前者会使所有登录失效，后者会使已保存的告警通道密钥无法解密。
+- `JWT_SECRET`、`ADDAX_SECRET_KEY` 由 `install.sh` 首次安装时自动生成，且 `config/env.sh` 权限自动设为 `0600`：修改 `JWT_SECRET` 会使所有登录失效；修改或丢失 `ADDAX_SECRET_KEY` 会导致已加密的采集源、目标端与告警凭据无法解密（需按 [升级与迁移](05-upgrade.md#密钥轮换五步标准流程) 通过 `ADDAX_SECRET_KEY_PREVIOUS` 与 `bin/service.sh rotate-secrets --apply` 无损轮换）。
+- **务必将 `ADDAX_SECRET_KEY` 独立于数据库备份妥善保管**；多节点部署时所有节点必须使用相同的 `ADDAX_SECRET_KEY`。
+- 离线加密/轮换命令：
+
+  ```bash
+  sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets           # 演练统计（默认 dry-run）
+  sudo -u <service-user> /opt/app/addax-admin/bin/service.sh rotate-secrets --apply   # 落库迁移/轮换
+  ```
 - `LOG_DIR` 默认跟随应用目录，一般无需修改。
 - 后端端口默认 `50601`，可用 `export SERVER_PORT=...` 覆盖。
 - 完整变量说明见 [系统配置](04-config.md)。
@@ -193,7 +200,8 @@ Addax Admin 采用 sharing-nothing 架构：多个节点连接同一套 PostgreS
 | 页面打开但接口 502 | 后端未启动或端口不一致；检查 `SERVER_PORT` 与 Nginx `proxy_pass` |
 | 前端 404 / 白屏 | Nginx `root` 未指向安装后的前端目录，或升级时未整体替换 |
 | 采集写 HDFS 报权限不足 | 服务账号（`service user`）没有目标路径写权限；用 `--user hive`（或实际有权限的账号）重装，或在 HDFS 侧授权 |
-| 告警通道密钥无法解密 | `ALERT_SECRET_KEY` 被修改；改回原值或重新保存通道配置 |
+| 启动失败提示缺少或弱 `ADDAX_SECRET_KEY` | 在 `config/env.sh` 补写 `export ADDAX_SECRET_KEY="$(openssl rand -base64 32)"` 并执行 `chmod 600 config/env.sh` 后重启（多节点需同步相同值） |
+| 单条源/目标/告警密文无法解密 | `ADDAX_SECRET_KEY` 与库内密文指纹不匹配或密文损坏；按日志中的对象 ID 与指纹核对密钥，或参考 [故障排查](../operations/02-troubleshooting.md#凭据加密与密钥轮换) 修复 |
 
 ## 相关文档
 

@@ -69,7 +69,13 @@ services:
       # 应用配置
       LOG_DIR: /app/logs
       WEIGHT: ${WEIGHT:-1.0}
-      # 告警通道在「系统管理 → 告警配置」中维护，密钥用于加密通道配置
+      # 统一凭据落库加密密钥（必填；无默认值，缺失或弱值时应用将 fail-closed 拒绝启动）
+      ADDAX_SECRET_KEY: ${ADDAX_SECRET_KEY:-}
+      # 密钥轮换期旧主密钥（可选；平时留空）
+      ADDAX_SECRET_KEY_PREVIOUS: ${ADDAX_SECRET_KEY_PREVIOUS:-}
+      # 启动时是否自动迁移存量凭据（默认 false）
+      ADDAX_SECRET_AUTO_MIGRATE: ${ADDAX_SECRET_AUTO_MIGRATE:-false}
+      # [已废弃] 仅用于存量 v1: 告警通道密文只读兼容迁移
       ALERT_SECRET_KEY: ${ALERT_SECRET_KEY:-}
       # 服务端口
       SERVER_PORT: ${SERVER_PORT:-50601}

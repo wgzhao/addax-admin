@@ -111,7 +111,7 @@ See [docs/assets/screenshots/](docs/assets/screenshots/) for the full set.
 
 ### Enterprise features
 
-- **Alert center**: WeCom, DingTalk, Feishu, webhook and email (SMTP) channels managed in the UI, with test sends, rule routing, delivery retries, quiet windows and encrypted channel configuration.
+- **Alert center & credential encryption**: WeCom, DingTalk, Feishu, webhook and email (SMTP) channels managed in the UI, with test sends, rule routing, delivery retries and quiet windows. Source, target and alert credentials are encrypted at rest with AES-256-GCM (`ADDAX_SECRET_KEY`), supporting zero-downtime key rotation (`rotate-secrets`) and automatic execution-snapshot redaction.
 - **Source-level authorization**: admin, user and guest roles; regular users are granted operation rights per source; role or password changes invalidate existing tokens immediately.
 - **Security audit**: logins, configuration changes and permission denials are audited and exportable as CSV.
 - **Extensible**: JWT + Spring Security, Spring Data JPA and a modular frontend, plus white-label configuration (product name, logo, support and documentation links).
@@ -150,12 +150,16 @@ Prerequisites: Docker 20.10+, Docker Compose 2.0+, and a reachable Addax install
 ```bash
 # 1. Create a deployment directory and download the deployment files
 mkdir addax-admin && cd addax-admin
-RELEASE_TAG=v4.10.2  # replace with the latest release tag
+RELEASE_TAG=v4.11.0  # replace with the latest release tag
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/docker-compose.yml"
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/.env.example"
 cp .env.example .env
 
-# 2. Pull the image and start
+# 2. Generate the required credential encryption master key (min 32 high-entropy chars;
+#    use the same key across HA nodes and store it separately from DB backups)
+sed -i.bak "s|^ADDAX_SECRET_KEY=.*|ADDAX_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm -f .env.bak
+
+# 3. Pull the image and start
 export VERSION="${RELEASE_TAG#v}"
 docker compose -f docker-compose.yml pull
 docker compose -f docker-compose.yml up -d
