@@ -826,7 +826,7 @@
     if (isEditMode.value) {
       return hasStoredPassword.value ? '已保存密码，留空表示不修改' : '未设置密码，留空则无需填写';
     }
-    return '请输入连接密码';
+    return '请输入密码（无密码可留空）';
   });
 
   const testCredentialHint = computed(() => {

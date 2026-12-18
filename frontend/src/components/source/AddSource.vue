@@ -196,7 +196,10 @@
                 :loading="testingConnection"
                 :aria-busy="testingConnection"
                 :disabled="
-                  mode === 'detail' || requiresPasswordReentry || (isJdbc && !sourceItem.url)
+                  mode === 'detail' ||
+                  requiresPasswordReentry ||
+                  authPairMismatch ||
+                  (isJdbc && !sourceItem.url)
                 "
                 @click="testConnect"
               >
@@ -335,6 +338,7 @@
                 <v-text-field
                   id="src-user"
                   v-model="sourceItem.username"
+                  :error-messages="authPairMismatch && !hasUsername ? [AUTH_PAIR_MESSAGE] : []"
                   variant="outlined"
                   density="compact"
                   autocomplete="off"
@@ -361,7 +365,7 @@
                   v-model="sourceItem.pass"
                   :type="hasNewPassword && showPassword ? 'text' : 'password'"
                   :placeholder="passwordPlaceholder"
-                  :error-messages="requiresPasswordReentry ? [PASSWORD_REENTRY_MESSAGE] : []"
+                  :error-messages="passwordErrorMessages"
                   variant="outlined"
                   density="compact"
                   autocomplete="new-password"
@@ -392,7 +396,7 @@
                 </v-icon>
                 <span>{{ connectionState.text }}</span>
                 <v-btn
-                  v-if="!connectionState.ok && !requiresPasswordReentry"
+                  v-if="!connectionState.ok && !requiresPasswordReentry && !authPairMismatch"
                   size="x-small"
                   variant="text"
                   @click="testConnect"
@@ -402,11 +406,15 @@
               </div>
               <div
                 class="credential-test-hint"
-                :class="{ 'credential-test-hint--warn': requiresPasswordReentry }"
+                :class="{
+                  'credential-test-hint--warn': requiresPasswordReentry || authPairMismatch,
+                }"
               >
                 <v-icon size="15">
                   {{
-                    requiresPasswordReentry ? 'mdi-alert-circle-outline' : 'mdi-shield-key-outline'
+                    requiresPasswordReentry || authPairMismatch
+                      ? 'mdi-alert-circle-outline'
+                      : 'mdi-shield-key-outline'
                   }}
                 </v-icon>
                 <span>{{ testCredentialHint }}</span>
@@ -467,6 +475,7 @@
   import { PASS_SENTINEL } from '@/utils/json-plugin';
 
   const PASSWORD_REENTRY_MESSAGE = '地址或账号已变更，请重新输入密码后才能保存或测试';
+  const AUTH_PAIR_MESSAGE = '用户名与密码必须同时填写或同时留空';
 
   const props = defineProps({
     sid: Number,
@@ -654,16 +663,43 @@
       !hasNewPassword.value
   );
 
+  const hasUsername = computed(() => Boolean((sourceItem.value.username || '').trim()));
+
+  // Matches backend MongoConnectConfig.validate / EsConnectConfig.validate: username and password
+  // must either both be provided or both be blank. On edit with an unchanged stored password,
+  // the stored password counts as present.
+  const hasEffectivePassword = computed(
+    () =>
+      hasNewPassword.value ||
+      (props.mode === 'edit' && hasStoredPassword.value && !requiresPasswordReentry.value)
+  );
+
+  const authPairMismatch = computed(
+    () =>
+      (isMongo.value || isEs.value) &&
+      !requiresPasswordReentry.value &&
+      hasUsername.value !== hasEffectivePassword.value
+  );
+
+  const passwordErrorMessages = computed(() => {
+    if (requiresPasswordReentry.value) return [PASSWORD_REENTRY_MESSAGE];
+    if (authPairMismatch.value && hasUsername.value) return [AUTH_PAIR_MESSAGE];
+    return [];
+  });
+
   const passwordPlaceholder = computed(() => {
     if (props.mode === 'edit') {
       return hasStoredPassword.value ? '已保存密码，留空表示不修改' : '未设置密码，留空则无需填写';
     }
-    return '请输入密码';
+    return '请输入密码（无密码可留空）';
   });
 
   const testCredentialHint = computed(() => {
     if (requiresPasswordReentry.value) {
       return PASSWORD_REENTRY_MESSAGE;
+    }
+    if (authPairMismatch.value) {
+      return AUTH_PAIR_MESSAGE;
     }
     if (props.mode === 'edit') {
       if (hasNewPassword.value) {
@@ -694,7 +730,10 @@
   });
 
   const submitDisabled = computed(
-    () => requiresPasswordReentry.value || (props.mode === 'edit' && !dirty.value)
+    () =>
+      requiresPasswordReentry.value ||
+      authPairMismatch.value ||
+      (props.mode === 'edit' && !dirty.value)
   );
 
   const submitLabel = computed(() => (props.mode === 'edit' ? '保存修改' : '创建采集源'));
@@ -834,6 +873,10 @@
       notify(PASSWORD_REENTRY_MESSAGE, 'error');
       return;
     }
+    if (authPairMismatch.value) {
+      notify(AUTH_PAIR_MESSAGE, 'error');
+      return;
+    }
 
     const payload: EtlSource = {
       ...sourceItem.value,
@@ -863,6 +906,10 @@
   const testConnect = async () => {
     if (requiresPasswordReentry.value) {
       notify(PASSWORD_REENTRY_MESSAGE, 'warning');
+      return;
+    }
+    if (authPairMismatch.value) {
+      notify(AUTH_PAIR_MESSAGE, 'warning');
       return;
     }
     try {
