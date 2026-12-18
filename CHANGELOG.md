@@ -1,5 +1,37 @@
 # Changelog
 
+## 4.11.0
+
+### Added
+
+- 默认密码首次登录强制轮换（#218）：`admin / admin123`、`user / user123` 等内置默认账号登录后必须先在「修改初始密码」页完成改密；后端 `JwtFilter` 仅放行 `GET /users/me`、`POST /auth/change-password`、`POST /auth/logout`、`POST /auth/login` 与 `OPTIONS`，其余业务接口返回 HTTP 403 `PASSWORD_CHANGE_REQUIRED`（按用户 60s 节流写审计）。改密禁止与当前密码相同或设为任一内置默认密码，成功后刷新 JWT；新增 `POST /auth/logout`；登录与用户信息接口新增 `mustChangePassword` 字段。
+- 应急 CLI 重置密码（#209）：`--reset-password` / `reset-password`（`scripts/service.sh reset-password`、Docker 镜像内 `addax-reset-password`），直接对配置数据库重置密码、重新启用账号并递增 `auth_version`，不启动 Spring/Redis/调度器；同时禁止降级、停用或删除最后一个启用的管理员账号。
+- 节点并发权重迁入系统配置（#216）：`NODE_WEIGHTS` 以「心跳主机名 → 权重」JSON 映射存于系统配置，系统设置页可编辑在线节点与已配置主机权重（0–1），保存或修改 `CONCURRENT_LIMIT` 后实时重算有效并发并立即刷新心跳；未登记主机继续回退到 `WEIGHT` 环境变量。
+- 后端核心回归测试（#219）：补充队列租约/重试与容量账本、RDBMS/Doris DDL 与标识符策略、源级授权与缓存、告警路由/静默/加密/派发、对账与数据质量、日历业务日期与覆盖度等单元测试。
+- 前端质量门禁（#217/#220）：CI 新增 `format:check`、Vitest 单测与 Maven 测试；根 `package.json` 移除 Yarn workspaces 声明，确保 CI 与本地使用 `frontend/yarn.lock` 冻结安装。
+
+### Changed
+
+- 系统配置移除 `QUEUE_SIZE`（#215）：手动重置队列改为全量入队，不再按 40 张表截断；系统设置页移除该字段（V0010 删除配置行）。
+- 系统设置页移除冗余侧栏，改为单列区块布局，作业模板计数移入卡片标题（#214）。
+- 前端现代 Web 审计修复（#211–#213）：`EmptyState` 改为纯文本渲染消除 `v-html` XSS 面；命令面板处理输入法组合输入并补齐 combobox ARIA；登录/账号页新增密码可见切换、表单焦点与自动填充属性；深色模式同步 `color-scheme`；`window.confirm` 替换为确认对话框；系统设置滚动监听改 IntersectionObserver；补充 `prefers-reduced-motion`、图表无障碍与 Forced-Colors 焦点轮廓；Vite 8 拆分 vendor chunk（入口包约 482 kB 降至 116 kB）；移除无用组件 `AppRegister.vue`。
+- 前端统一使用 Prettier 格式化并通过 CI 校验；`AppBreadcrumb` 补齐类型并兼容空路由元数据（#217/#220）。
+
+### Fixed
+
+- 修复改密后立即请求 `/users/me` 可能命中尚未同步 `auth_version` 的节点而误登出的问题；403 `PASSWORD_CHANGE_REQUIRED` 跳转保留原路由的 `?redirect=`（#218）。
+- 修复默认密码黑名单遗漏跨账号默认密码的问题，并限制被锁账号反复访问业务接口时的审计写入频率（#218）。
+- 修复 CI 中 `frontend/yarn.lock` 被根 workspaces 忽略、依赖漂移的问题（#217）。
+
+### 升级提示
+
+- 新增迁移 V0010（删除 `QUEUE_SIZE` 配置行）、V0011（写入 `NODE_WEIGHTS` 空映射 `{}`）、V0012（`users.must_change_password` 默认 `false`，仅标记仍未修改的 V0002 种子密码哈希）。迁移随启动自动执行，无需手工操作。
+- **行为变更**：仍在使用 `admin / admin123` 或 `user / user123` 默认密码的账号，升级后首次登录会被强制要求改密，改密前调用业务接口返回 403 `PASSWORD_CHANGE_REQUIRED`；请提前改密或改用非默认密码账号，自动化脚本/API 客户端需相应调整。
+- 新增 API 字段与接口：`POST /auth/login`、`GET /users/me`、用户管理响应新增 `mustChangePassword`；`POST /auth/change-password` 响应新增刷新后的 `token` 与 `mustChangePassword: false`；新增 `POST /auth/logout`。
+- 删除 `QUEUE_SIZE` 配置项；节点权重可在「系统设置 → 执行并发」按主机名编辑，`WEIGHT` 环境变量继续作为未登记主机的回退值。
+- 前端要求 ES2024 浏览器基线：Chrome/Edge 119+、Firefox 121+、Safari 17.4+。
+- 回滚到旧版 jar 兼容：旧版会忽略 `must_change_password` 列，并在 `QUEUE_SIZE` 缺失时使用默认值 100。
+
 ## 4.10.2
 
 ### Changed
