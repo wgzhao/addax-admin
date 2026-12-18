@@ -154,6 +154,12 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.6.1</version>
+        <configuration>
+          <!-- Test-only key injected into surefire JVM; never packaged into production JARs. -->
+          <environmentVariables>
+            <ADDAX_SECRET_KEY>t9K4mQ8xR2vN7pL5wZ1jH6cF3bY0sD9eA4uG8nP2qX5mW7kT</ADDAX_SECRET_KEY>
+          </environmentVariables>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>

@@ -6,6 +6,7 @@ import com.wgzhao.addax.admin.model.EtlColumn;
 import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.EtlJourService;
@@ -119,7 +120,9 @@ public abstract class AbstractTargetAdapter
                 JsonNode node = objectMapper.readTree(config);
                 putIfPresent(values, "jdbcUrl", node, "url");
                 putIfPresent(values, "username", node, "username");
-                putIfPresent(values, "password", node, "password");
+                // Persisted templates hold only the placeholder; real passwords are injected into
+                // the JSON AST immediately before launching Addax.
+                values.put("password", JobCredentialInjector.TARGET_PASSWORD_PLACEHOLDER);
             }
             catch (Exception e) {
                 log.warn("Invalid connect_config for target {}, ignore placeholders: {}", table.getTargetId(), e.getMessage());

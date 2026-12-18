@@ -10,6 +10,18 @@
     <template v-else>
       <HeroSummaryCard v-model:table="table" :target-options="targetOptions" />
 
+      <v-alert
+        v-if="storedPluginSecretPaths.length > 0"
+        type="warning"
+        variant="tonal"
+        class="mb-3"
+        title="检测到插件配置包含历史敏感凭据键"
+      >
+        违规键路径：<strong>{{ storedPluginSecretPaths.join(', ') }}</strong
+        >。 修复步骤：到采集源/目标端确认密码 → 点击编辑并移除该键 →
+        重新保存（仅影响该表，其他表照常调度）。
+      </v-alert>
+
       <TableDetailCommandBar
         :editing="editing"
         :dirty="dirty"
@@ -69,7 +81,11 @@
   import tableService from '@/service/table-service';
   import targetService from '@/service/target-service';
   import { VEtlWithSource, EtlTable, EtlTarget, EtlTargetOptions } from '@/types/database';
-  import { toJsonText, parseJsonObjectOrNull } from '@/utils/json-plugin';
+  import {
+    toJsonText,
+    parseJsonObjectOrNull,
+    findSensitivePluginKeyPaths,
+  } from '@/utils/json-plugin';
   import { normalizeTargetOptions, pickTargetOptions } from '@/utils/target-options';
   import HeroSummaryCard from './detail/HeroSummaryCard.vue';
   import DynamicNameHelpDialog from './detail/DynamicNameHelpDialog.vue';
@@ -204,6 +220,10 @@
   });
 
   const isRetired = computed(() => !!table.value.retiredAt);
+  const storedPluginSecretPaths = computed(() => [
+    ...findSensitivePluginKeyPaths(table.value.readerPluginConfig, 'reader_plugin_config'),
+    ...findSensitivePluginKeyPaths(table.value.writerPluginConfig, 'writer_plugin_config'),
+  ]);
 
   const loadDetail = async () => {
     if (!tid.value) {
@@ -279,6 +299,18 @@
       writerPluginConfig = parseJsonObjectOrNull(writerPluginConfigText.value, '写入插件配置');
     } catch (e) {
       notify((e as Error).message, 'error');
+      return;
+    }
+
+    const sensitiveViolations = [
+      ...findSensitivePluginKeyPaths(readerPluginConfig, 'reader_plugin_config'),
+      ...findSensitivePluginKeyPaths(writerPluginConfig, 'writer_plugin_config'),
+    ];
+    if (sensitiveViolations.length > 0) {
+      notify(
+        `插件配置中包含禁止填写的敏感键 [${sensitiveViolations.join(', ')}]：密码等敏感凭据只能填在采集源或目标端配置中`,
+        'error'
+      );
       return;
     }
 

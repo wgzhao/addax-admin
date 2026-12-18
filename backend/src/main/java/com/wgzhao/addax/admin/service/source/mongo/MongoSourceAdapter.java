@@ -10,6 +10,8 @@ import com.wgzhao.addax.admin.dto.TableMetaDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.source.ColumnTypeMapping;
@@ -58,6 +60,7 @@ public class MongoSourceAdapter implements SourceAdapter
     private final MongoFilterBuilder filterBuilder;
     private final AddaxPluginLocator pluginLocator;
     private final ObjectMapper objectMapper;
+    private final CredentialCipherService credentialCipherService;
 
     @Override
     public String getType()
@@ -221,9 +224,9 @@ public class MongoSourceAdapter implements SourceAdapter
     @Override
     public ObjectNode buildReaderJob(VwEtlTableWithSource table, ReaderJobContext context)
     {
-        SourceRef source = SourceRef.of(table);
+        SourceRef source = credentialCipherService.toDecryptedSourceRef(table);
         MongoConnectConfig config = MongoConnectConfig.fromSource(source);
-        config.validate(table.getUsername(), table.getPass());
+        config.validate(source.username(), source.password());
 
         List<ColumnMappingService.ResolvedColumnMapping> mappings = context.mappings();
         for (ColumnMappingService.ResolvedColumnMapping mapping : mappings)
@@ -239,7 +242,8 @@ public class MongoSourceAdapter implements SourceAdapter
         root.put("name", READER_PLUGIN);
         ObjectNode parameter = root.putObject("parameter");
         parameter.put("username", table.getUsername() == null ? "" : table.getUsername());
-        parameter.put("password", table.getPass() == null ? "" : table.getPass());
+        // Persisted templates keep only the placeholder; real passwords are injected via JSON AST.
+        parameter.put("password", JobCredentialInjector.SOURCE_PASSWORD_PLACEHOLDER);
         ObjectNode connection = parameter.putObject("connection");
         ArrayNode address = connection.putArray("address");
         config.readerAddresses().forEach(address::add);

@@ -131,9 +131,13 @@ export REDIS_DB=0
 export LOG_DIR=/opt/app/addax-admin/logs
 # export WEIGHT=1.0  # 可选回退值；优先使用系统配置中的节点权重
 export JWT_SECRET='替换为随机密钥'
+export ADDAX_SECRET_KEY='替换为 openssl rand -base64 32 生成的强随机密钥'
+export ADDAX_SECRET_AUTO_MIGRATE='false'
 ```
 
 - `JWT_SECRET` 在生产环境必须使用独立随机值；修改后所有旧令牌失效。
+- `ADDAX_SECRET_KEY` 为必填项（至少 32 字符高熵随机值，不可使用占位符或弱值），缺失或不合格时后端会 fail-closed 拒绝启动；请执行 `chmod 600 /opt/app/addax-admin/config/env.sh`，并将密钥与数据库备份分开独立保管。
+- 本地开发或测试环境必须使用与生产完全隔离的独立 `ADDAX_SECRET_KEY`，禁止复用生产密钥。
 - 节点并发权重在「系统配置 → 执行并发 → 节点权重」中按主机名维护，保存后实时生效；`WEIGHT` 只是未登记主机的回退值，默认 `1.0`。
 - `JAVA_HOME` 必须写在 `env.sh` 里：`sudo` 和 systemd 都不会继承你终端里 `export` 的变量。
 - `config/application.properties` 可以保留默认值，环境变量会覆盖其中的数据库和 Redis 配置。
@@ -269,7 +273,10 @@ psql -U addax_admin -d addax_admin -f backend/src/main/resources/db/migration/V0
 
 ### 启动后端
 
+后端启动强制要求配置 `ADDAX_SECRET_KEY`（至少 32 字符高熵随机值）。本地开发请生成并仅用于开发环境的独立密钥（切勿复用生产密钥，也不要写入 `application.properties`）：
+
 ```bash
+export ADDAX_SECRET_KEY="$(openssl rand -base64 32)"
 cd backend
 mvn spring-boot:run
 ```
@@ -284,6 +291,7 @@ export DB_USERNAME=addax_admin
 export DB_PASSWORD=addax_admin@123
 export REDIS_HOST=localhost
 export REDIS_PORT=6379
+export ADDAX_SECRET_KEY="$(openssl rand -base64 32)"
 mvn spring-boot:run
 ```
 

@@ -6,6 +6,7 @@ import tools.jackson.databind.node.ObjectNode;
 import com.wgzhao.addax.admin.common.Constants;
 import com.wgzhao.addax.admin.common.DbType;
 import com.wgzhao.addax.admin.common.TargetFamily;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.dto.TableMetaDto;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
@@ -441,7 +442,9 @@ public class RdbmsSourceAdapter implements SourceAdapter
         }
         values.put("name", readerPluginName(SourceRef.of(table)));
         values.put("username", nullSafe(table.getUsername()));
-        values.put("password", nullSafe(table.getPass()));
+        // Persisted job templates carry only the placeholder; real passwords are injected into the
+        // JSON AST immediately before launching Addax.
+        values.put("password", JobCredentialInjector.SOURCE_PASSWORD_PLACEHOLDER);
         values.put("jdbcUrl", nullSafe(table.getUrl()));
 
         String filter = table.getFilter() == null ? "" : table.getFilter();

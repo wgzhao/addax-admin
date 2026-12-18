@@ -10,8 +10,6 @@ import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.EtlTargetService;
 import com.wgzhao.addax.admin.service.target.TargetHealthCheckService;
 import lombok.RequiredArgsConstructor;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,7 +35,6 @@ public class TargetController
     private final TargetHealthCheckService targetHealthCheckService;
     private final AuthzService authzService;
     private final AuditRecorder auditRecorder;
-    private final ObjectMapper objectMapper;
 
     @GetMapping("")
     public ResponseEntity<List<EtlTargetView>> listTargets(@RequestParam(value = "enabledOnly", required = false) Boolean enabledOnly)
@@ -53,48 +50,29 @@ public class TargetController
 
     @PostMapping("")
     @Transactional
-    public ResponseEntity<EtlTarget> createTarget(@RequestBody EtlTarget target)
+    public ResponseEntity<EtlTargetView> createTarget(@RequestBody EtlTarget target)
     {
         EtlTarget saved = etlTargetService.create(target);
         auditRecorder.success("TARGET_CREATED", "CONFIG", "WARNING", "ETL_TARGET",
-            saved.getId(), saved.getName(), null, saved);
-        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+            saved.getId(), saved.getName(), null, targetSnapshot(saved));
+        return ResponseEntity.status(HttpStatus.CREATED).body(etlTargetService.toView(saved, true));
     }
 
     @PutMapping("/{id}")
     @Transactional
-    public ResponseEntity<EtlTarget> updateTarget(@PathVariable Long id, @RequestBody EtlTarget target)
+    public ResponseEntity<EtlTargetView> updateTarget(@PathVariable Long id, @RequestBody EtlTarget target)
     {
         EtlTarget before = etlTargetService.getById(id);
         java.util.Map<String, Object> beforeSnapshot = targetSnapshot(before);
-        // Read the value before update(): the service mutates the managed entity that `before`
-        // points at, so reading it afterwards would compare the new password with itself.
-        String beforePassword = passwordIn(before.getConnectConfig());
-        EtlTarget saved = etlTargetService.update(id, target);
-        // Explicit flag: connect_config is sanitized in the snapshots, so an operator cannot tell a
-        // rotated target password from an untouched one without diffing redacted JSON.
+        EtlTargetService.UpdateOutcome outcome = etlTargetService.updateWithOutcome(id, target);
+        EtlTarget saved = outcome.saved();
+        // Explicit flag: connect_config is sanitized in the snapshots and uses random IVs, so an
+        // operator cannot tell a rotated target password from an untouched one without this flag.
         java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
-        metadata.put("passwordChanged",
-            !java.util.Objects.equals(beforePassword, passwordIn(saved.getConnectConfig())));
+        metadata.put("passwordChanged", outcome.passwordChanged());
         auditRecorder.success("TARGET_UPDATED", "CONFIG", "WARNING", "ETL_TARGET",
             id, saved.getName(), beforeSnapshot, targetSnapshot(saved), metadata);
-        return ResponseEntity.ok(saved);
-    }
-
-    private String passwordIn(String connectConfig)
-    {
-        if (connectConfig == null || connectConfig.isBlank()) {
-            return null;
-        }
-        try {
-            JsonNode node = objectMapper.readTree(connectConfig);
-            JsonNode value = node == null ? null : node.get("password");
-            return value == null || value.isNull() ? null : value.asText();
-        }
-        catch (Exception e) {
-            // An unreadable config must not turn into a credential claim either way.
-            return null;
-        }
+        return ResponseEntity.ok(etlTargetService.toView(saved, true));
     }
 
     @DeleteMapping("/{id}")
@@ -135,7 +113,8 @@ public class TargetController
     @PostMapping("/health-check")
     public ResponseEntity<TargetHealthCheckResult> healthCheck(@RequestBody EtlTarget target)
     {
-        TargetHealthCheckResult result = targetHealthCheckService.check(target);
+        EtlTarget resolved = etlTargetService.resolveFormPayloadForCheck(target);
+        TargetHealthCheckResult result = targetHealthCheckService.check(resolved);
         auditRecorder.success("TARGET_HEALTH_CHECKED", "CONFIG", "INFO", "ETL_TARGET",
             target.getId(), target.getName(), null,
             Map.of("success", result.success(), "family", result.family()));
@@ -149,7 +128,8 @@ public class TargetController
     @PostMapping("/health-check/plan")
     public ResponseEntity<TargetHealthCheckPlan> healthCheckPlan(@RequestBody EtlTarget target)
     {
-        TargetHealthCheckPlan plan = targetHealthCheckService.plan(target);
+        EtlTarget resolved = etlTargetService.resolveFormPayloadForCheck(target);
+        TargetHealthCheckPlan plan = targetHealthCheckService.plan(resolved);
         auditRecorder.success("TARGET_HEALTH_CHECKED", "CONFIG", "INFO", "ETL_TARGET",
             target.getId(), target.getName(), null,
             Map.of("phase", "plan", "family", plan.family()));
@@ -160,7 +140,8 @@ public class TargetController
     public ResponseEntity<AddaxCheckItem> healthCheckItem(@PathVariable String key,
         @RequestBody EtlTarget target)
     {
-        return ResponseEntity.ok(targetHealthCheckService.runItem(target, key));
+        EtlTarget resolved = etlTargetService.resolveFormPayloadForCheck(target);
+        return ResponseEntity.ok(targetHealthCheckService.runItem(resolved, key));
     }
 
     @PostMapping("/detect-dialect")

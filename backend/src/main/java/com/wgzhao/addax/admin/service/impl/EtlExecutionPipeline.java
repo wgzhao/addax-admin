@@ -2,13 +2,21 @@ package com.wgzhao.addax.admin.service.impl;
 
 import com.wgzhao.addax.admin.common.FailureStage;
 import com.wgzhao.addax.admin.common.SchemaManagementMode;
+import com.wgzhao.addax.admin.common.TargetFamily;
 import com.wgzhao.addax.admin.dto.TargetContractReport;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.exception.TargetContractViolationException;
 import com.wgzhao.addax.admin.model.EtlExecution;
 import com.wgzhao.addax.admin.model.EtlTable;
+import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
+import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
+import com.wgzhao.addax.admin.security.PluginSecretConflictException;
+import com.wgzhao.addax.admin.security.SecretCryptoException;
+import com.wgzhao.addax.admin.security.SecureTempFiles;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.EtlExecutionService;
 import com.wgzhao.addax.admin.service.FailureEvidence;
@@ -54,6 +62,9 @@ public class EtlExecutionPipeline
     private final TargetAdapterRegistry targetAdapterRegistry;
     private final FailureRecorder failureRecorder;
     private final AddaxProcessRunner addaxProcessRunner;
+    private final EtlTargetRepo etlTargetRepo;
+    private final CredentialCipherService credentialCipherService;
+    private final JobCredentialInjector jobCredentialInjector;
 
     /**
      * Execute a single table synchronously without queue lease ownership.
@@ -163,20 +174,40 @@ public class EtlExecutionPipeline
         if (resolution.failureMessage() != null) {
             return TaskResultDto.failure(resolution.failureMessage(), 0);
         }
-        String job = resolution.job();
+        String templateJob = resolution.job();
+
+        // Late credential injection via JSON AST happens after all config merges and date freezing,
+        // right before execution snapshot redaction and ephemeral 0600 temp file creation.
+        String executableJob;
+        try {
+            executableJob = injectRuntimeCredentials(templateJob, tableView);
+        }
+        catch (SecretCryptoException e) {
+            log.warn("Failed to decrypt credentials for tid={}: {}", taskId, e.getMessage());
+            EtlExecution failedExec = executionService.start(
+                tableView, null, executionBizDate, queueId, attemptNo);
+            executionService.finish(failedExec, false, e.getMessage());
+            failureRecorder.record(taskId, e.getMessage(),
+                baseEvidence(queueId, attemptNo, maxAttempts, forceRegenerate, executionBizDate)
+                    .execution(failedExec.getId())
+                    .stage(FailureStage.PREPARE)
+                    .errorClass(e.getErrorCode().name()));
+            return TaskResultDto.failure(e.getMessage(), 0);
+        }
 
         TargetContractReport contractReport = null;
         if (tableView.getSchemaManagementMode() == SchemaManagementMode.EXTERNAL) {
             contractReport = targetContractService.check(tableView);
         }
         EtlExecution execution = executionService.start(
-            tableView, job, executionBizDate, queueId, attemptNo, contractReport);
+            tableView, executableJob, executionBizDate, queueId, attemptNo, contractReport);
         if (contractReport != null && contractReport.blocked()) {
             executionService.finish(execution, false, contractReport.summary());
             throw new TargetContractViolationException(contractReport, execution.getId());
         }
 
         String bizDateStr = formatBizDate(task.getPartFormat(), executionBizDate);
+        File tempFile = null;
         try {
             TargetPreparationResult preparation = targetAdapterRegistry.resolve(tableView)
                 .prepareBeforeRun(taskId, execution.getId(), tableView, executionContext);
@@ -196,9 +227,8 @@ public class EtlExecutionPipeline
                 return TaskResultDto.failure(summary, 0);
             }
 
-            File tempFile;
             try {
-                tempFile = writeTempJobFile(task, bizDateStr, job);
+                tempFile = writeTempJobFile(task, bizDateStr, executableJob);
             }
             catch (IOException e) {
                 log.error("Failed to write temp job file for tid={} ({}.{})",
@@ -224,6 +254,9 @@ public class EtlExecutionPipeline
             executionService.finish(execution, false, e.getMessage());
             throw e;
         }
+        finally {
+            deleteTempFileQuietly(tempFile);
+        }
     }
 
     private record JobContentResolution(String job, String failureMessage)
@@ -240,13 +273,25 @@ public class EtlExecutionPipeline
         // persisted) so a run never executes another period's partition path and frozen dates.
         boolean cacheValid = !forceRegenerate
             && jobContentService.isCacheValid(taskId, executionBizDate, task.getSourceCalendar());
-        String job;
+        String job = null;
+        boolean cacheRejected = false;
         if (cacheValid) {
-            job = jobContentService.getJobContent(taskId);
+            String cached = jobContentService.getJobContent(taskId);
+            JobCredentialInjector.CacheValidationResult validation =
+                jobCredentialInjector.validateCachedTemplate(cached);
+            if (validation.valid()) {
+                job = cached;
+            }
+            else {
+                // Never fall back to a cached template that holds legacy plaintext or disallowed sensitive keys.
+                cacheRejected = true;
+                log.warn("Rejected cached job template for tid={}: {}; re-rendering placeholder template",
+                    taskId, validation.reason());
+            }
         }
-        else {
-            log.info("Task {} rendering job for date {} (fillback={}, cacheValid={})",
-                taskId, executionBizDate, forceRegenerate, cacheValid);
+        if (job == null) {
+            log.info("Task {} rendering job for date {} (fillback={}, cacheValid={}, cacheRejected={})",
+                taskId, executionBizDate, forceRegenerate, cacheValid, cacheRejected);
             try {
                 job = jobContentService.getJobContentForContext(taskId, executionContext,
                     LocalDateTime.now(), !forceRegenerate);
@@ -265,18 +310,58 @@ public class EtlExecutionPipeline
                         .errorClass("IncrementalPositionUnavailable"));
                 return new JobContentResolution(null, e.getMessage());
             }
+            catch (PluginSecretConflictException e) {
+                EtlExecution execution = executionService.start(
+                    tableView, null, executionBizDate, queueId, attemptNo);
+                executionService.finish(execution, false, e.getMessage());
+                failureRecorder.record(taskId, e.getMessage(),
+                    baseEvidence(queueId, attemptNo, maxAttempts, forceRegenerate, executionBizDate)
+                        .execution(execution.getId())
+                        .stage(FailureStage.JOB_TEMPLATE)
+                        .errorClass("PluginSecretConflict"));
+                return new JobContentResolution(null, e.getMessage());
+            }
+            catch (SecretCryptoException e) {
+                EtlExecution execution = executionService.start(
+                    tableView, null, executionBizDate, queueId, attemptNo);
+                executionService.finish(execution, false, e.getMessage());
+                failureRecorder.record(taskId, e.getMessage(),
+                    baseEvidence(queueId, attemptNo, maxAttempts, forceRegenerate, executionBizDate)
+                        .execution(execution.getId())
+                        .stage(FailureStage.JOB_TEMPLATE)
+                        .errorClass(e.getErrorCode().name()));
+                return new JobContentResolution(null, e.getMessage());
+            }
+            catch (RuntimeException e) {
+                String msg = e.getMessage() == null ? "Failed to render job template" : e.getMessage();
+                if (cacheRejected) {
+                    msg = msg + "。请到采集表重新保存一次以重建模板（或清除插件配置中的敏感键后保存，仅影响该表，其他表照常调度）。";
+                }
+                EtlExecution execution = executionService.start(
+                    tableView, null, executionBizDate, queueId, attemptNo);
+                executionService.finish(execution, false, msg);
+                failureRecorder.record(taskId, msg,
+                    baseEvidence(queueId, attemptNo, maxAttempts, forceRegenerate, executionBizDate)
+                        .execution(execution.getId())
+                        .stage(FailureStage.JOB_TEMPLATE)
+                        .errorClass(e.getClass().getSimpleName()));
+                return new JobContentResolution(null, msg);
+            }
         }
         if (job == null || job.isEmpty()) {
+            String msg = cacheRejected
+                ? "缓存任务模板包含遗留凭据已拒绝复用，且重建模板为空。请到采集表重新保存一次以重建模板（或清除该键后保存，仅影响该表，其他表照常调度）。"
+                : "Job template not generated";
             log.warn("Job template not generated, taskId={}", taskId);
             EtlExecution execution = executionService.start(
                 tableView, null, executionBizDate, queueId, attemptNo);
-            executionService.finish(execution, false, "Job template not generated");
-            failureRecorder.record(taskId, "Job template not generated",
+            executionService.finish(execution, false, msg);
+            failureRecorder.record(taskId, msg,
                 baseEvidence(queueId, attemptNo, maxAttempts, forceRegenerate, executionBizDate)
                     .execution(execution.getId())
                     .stage(FailureStage.JOB_TEMPLATE)
                     .errorClass("JobTemplateMissing"));
-            return new JobContentResolution(null, "Job template not generated");
+            return new JobContentResolution(null, msg);
         }
         // Guard for templates stored before dates were frozen: addax no longer resolves variables,
         // so anything still in the cached JSON must be resolved here or it runs literally.
@@ -299,6 +384,20 @@ public class EtlExecutionPipeline
         return executionBizDate.format(dtf);
     }
 
+    private String injectRuntimeCredentials(String templateJob, VwEtlTableWithSource tableView)
+    {
+        String sourcePlain = credentialCipherService.decryptSourcePassword(tableView);
+        String targetPlain = "";
+        if (tableView.getTargetId() != null
+            && targetAdapterRegistry.resolve(tableView).getFamily() != TargetFamily.HDFS) {
+            EtlTarget target = etlTargetRepo.findById(tableView.getTargetId()).orElse(null);
+            if (target != null) {
+                targetPlain = credentialCipherService.extractTargetPasswordPlain(target);
+            }
+        }
+        return jobCredentialInjector.injectCredentials(templateJob, sourcePlain, targetPlain);
+    }
+
     private static File writeTempJobFile(EtlTable task, String bizDateStr, String job) throws IOException
     {
         String curDate = LocalDate.now().toString();
@@ -309,9 +408,22 @@ public class EtlExecutionPipeline
         Files.createDirectories(jobsDir);
         // Include bizDateStr in the file name to prevent concurrent fillback tasks
         // for the same table from overwriting each other's job files.
-        File tempFile = jobsDir.resolve(task.getTargetDb() + "." + task.getTargetTable() + "_" + bizDateStr + ".json").toFile();
-        Files.writeString(tempFile.toPath(), job);
-        return tempFile;
+        Path tempPath = jobsDir.resolve(task.getTargetDb() + "." + task.getTargetTable() + "_" + bizDateStr + ".json");
+        SecureTempFiles.writeRestrictedFile(tempPath, job);
+        return tempPath.toFile();
+    }
+
+    private static void deleteTempFileQuietly(File tempFile)
+    {
+        if (tempFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(tempFile.toPath());
+        }
+        catch (IOException e) {
+            log.warn("Failed to remove temporary job file {}: {}", tempFile.getName(), e.getMessage());
+        }
     }
 
     private static FailureEvidence baseEvidence(Long queueId, int attemptNo, int maxAttempts,

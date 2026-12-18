@@ -12,8 +12,12 @@ import com.wgzhao.addax.admin.alert.model.AlertRule;
 import com.wgzhao.addax.admin.alert.repo.AlertChannelRepo;
 import com.wgzhao.addax.admin.alert.repo.AlertRuleRepo;
 import com.wgzhao.addax.admin.exception.ApiException;
+import com.wgzhao.addax.admin.security.EncryptionStatusInvalidatedEvent;
+import com.wgzhao.addax.admin.security.SecretResourceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +38,16 @@ public class AlertChannelService
     private final AlertProviderRegistry providerRegistry;
     private final AlertMessageFactory messageFactory;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    private void publishEncryptionStatusInvalidated(String reason)
+    {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new EncryptionStatusInvalidatedEvent(reason));
+        }
+    }
 
     public List<AlertChannelDto> list()
     {
@@ -84,6 +98,7 @@ public class AlertChannelService
         channel.setLastTestOk(false);
         channel.setCreatedBy(username);
         channelRepo.save(channel);
+        publishEncryptionStatusInvalidated("alert_channel_created");
         log.info("Alert channel {} ({}) created by {}", channel.getId(), type, username);
         return toDto(channel);
     }
@@ -127,6 +142,7 @@ public class AlertChannelService
             channel.setEnabled(request.enabled());
         }
         channelRepo.save(channel);
+        publishEncryptionStatusInvalidated("alert_channel_updated");
         return toDto(channel);
     }
 
@@ -147,6 +163,7 @@ public class AlertChannelService
             }
         }
         channelRepo.delete(channel);
+        publishEncryptionStatusInvalidated("alert_channel_deleted");
         log.info("Alert channel {} ({}) deleted", id, channel.getName());
     }
 
@@ -174,7 +191,10 @@ public class AlertChannelService
 
     public JsonNode decryptConfig(AlertChannel channel)
     {
-        return cipher.decrypt(channel.getConfigCiphertext());
+        return cipher.decrypt(
+            channel.getConfigCiphertext(),
+            SecretResourceContext.of("ALERT_CHANNEL", channel.getId(), channel.getName())
+        );
     }
 
     public AlertChannelDto toDto(AlertChannel channel)

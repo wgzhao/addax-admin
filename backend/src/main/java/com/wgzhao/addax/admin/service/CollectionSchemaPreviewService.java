@@ -13,6 +13,7 @@ import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.service.source.SchemaMode;
 import com.wgzhao.addax.admin.service.source.SourceAccessException;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -49,6 +50,7 @@ public class CollectionSchemaPreviewService
     private final EtlSourceRepo sourceRepo;
     private final TargetAdapterRegistry targetAdapterRegistry;
     private final SourceAdapterRegistry sourceAdapterRegistry;
+    private final CredentialCipherService credentialCipherService;
 
     public List<SourceColumnMetadata> inspectSourceColumns(Integer sourceId, String sourceDb, String sourceTable)
     {
@@ -204,7 +206,7 @@ public class CollectionSchemaPreviewService
         try
         {
             SourceSchema schema = sourceAdapterRegistry.resolve(source)
-                .inspectSchema(SourceRef.of(source), db, tableName, SchemaMode.PREVIEW);
+                .inspectSchema(credentialCipherService.toDecryptedSourceRef(source), db, tableName, SchemaMode.PREVIEW);
             if (schema.fields().isEmpty())
             {
                 throw new ApiException(400, "源表不存在或没有可见字段: " + db + "." + tableName);

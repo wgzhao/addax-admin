@@ -13,6 +13,8 @@ import com.wgzhao.addax.admin.model.EtlJour;
 import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
@@ -85,6 +87,7 @@ public class DorisTargetAdapter
     private final JdbcTargetSupport jdbcTargetSupport;
     private final JdbcConnectionManager jdbcConnectionManager;
     private final AddaxPluginLocator pluginLocator;
+    private final CredentialCipherService credentialCipherService;
 
     public DorisTargetAdapter(
         EtlTargetRepo etlTargetRepo,
@@ -97,7 +100,8 @@ public class DorisTargetAdapter
         SourceAdapterRegistry sourceAdapterRegistry,
         JdbcTargetSupport jdbcTargetSupport,
         JdbcConnectionManager jdbcConnectionManager,
-        AddaxPluginLocator pluginLocator)
+        AddaxPluginLocator pluginLocator,
+        CredentialCipherService credentialCipherService)
     {
         super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
         this.columnMappingService = columnMappingService;
@@ -105,6 +109,7 @@ public class DorisTargetAdapter
         this.jdbcTargetSupport = jdbcTargetSupport;
         this.jdbcConnectionManager = jdbcConnectionManager;
         this.pluginLocator = pluginLocator;
+        this.credentialCipherService = credentialCipherService;
     }
 
     @Override
@@ -271,7 +276,7 @@ public class DorisTargetAdapter
     private List<PlannedColumn> plannedColumns(VwEtlTableWithSource etlTable)
     {
         SourceAdapter sourceAdapter = sourceAdapterRegistry.resolve(etlTable);
-        SourceTableHints hints = sourceAdapter.tableHints(SourceRef.of(etlTable),
+        SourceTableHints hints = sourceAdapter.tableHints(credentialCipherService.toDecryptedSourceRef(etlTable),
             etlTable.getSourceDb(), etlTable.getSourceTable());
         Set<String> sourceKeys = new HashSet<>();
         for (String key : hints.primaryKeys())
@@ -546,7 +551,9 @@ public class DorisTargetAdapter
 
         Map<String, String> values = new HashMap<>();
         values.put("username", jsonEscape(settings.username()));
-        values.put("password", jsonEscape(settings.password()));
+        // Persisted job templates hold only the placeholder; the real password is injected into the
+        // JSON AST immediately before Addax runs.
+        values.put("password", JobCredentialInjector.TARGET_PASSWORD_PLACEHOLDER);
         values.put("jdbcUrl", jsonEscape(settings.url()));
         values.put("targetDb", jsonEscape(table.getTargetDb()));
         values.put("targetTable", jsonEscape(table.getTargetTable()));
@@ -675,7 +682,7 @@ public class DorisTargetAdapter
 
     private DorisTargetSettings settings(EtlTarget target)
     {
-        return DorisTargetSettings.from(target, objectMapper);
+        return DorisTargetSettings.from(target, objectMapper, credentialCipherService);
     }
 
     private String jsonEscape(String value)

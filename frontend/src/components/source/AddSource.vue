@@ -195,7 +195,12 @@
                 prepend-icon="mdi-lan-connect"
                 :loading="testingConnection"
                 :aria-busy="testingConnection"
-                :disabled="mode === 'detail' || (isJdbc && !sourceItem.url)"
+                :disabled="
+                  mode === 'detail' ||
+                  requiresPasswordReentry ||
+                  authPairMismatch ||
+                  (isJdbc && !sourceItem.url)
+                "
                 @click="testConnect"
               >
                 测试连接
@@ -333,6 +338,7 @@
                 <v-text-field
                   id="src-user"
                   v-model="sourceItem.username"
+                  :error-messages="authPairMismatch && !hasUsername ? [AUTH_PAIR_MESSAGE] : []"
                   variant="outlined"
                   density="compact"
                   autocomplete="off"
@@ -341,18 +347,39 @@
               </div>
 
               <div class="field">
-                <label class="field-label" for="src-pass">密码</label>
+                <div class="field-label-row">
+                  <label class="field-label" for="src-pass">密码</label>
+                  <v-btn
+                    v-if="mode === 'edit' && hasNewPassword"
+                    size="x-small"
+                    variant="text"
+                    color="primary"
+                    class="password-revert-btn"
+                    @click="revertPasswordEdit"
+                  >
+                    撤销修改
+                  </v-btn>
+                </div>
                 <v-text-field
                   id="src-pass"
                   v-model="sourceItem.pass"
-                  :type="showPassword ? 'text' : 'password'"
+                  :type="hasNewPassword && showPassword ? 'text' : 'password'"
+                  :placeholder="passwordPlaceholder"
+                  :error-messages="passwordErrorMessages"
                   variant="outlined"
                   density="compact"
                   autocomplete="new-password"
-                  :append-inner-icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+                  :append-inner-icon="
+                    hasNewPassword
+                      ? showPassword
+                        ? 'mdi-eye-off-outline'
+                        : 'mdi-eye-outline'
+                      : undefined
+                  "
                   hide-details="auto"
-                  @click:append-inner="showPassword = !showPassword"
+                  @click:append-inner="togglePasswordVisibility"
                 />
+                <p class="password-security-hint">出于安全考虑不回显已保存密码</p>
               </div>
             </div>
 
@@ -369,7 +396,7 @@
                 </v-icon>
                 <span>{{ connectionState.text }}</span>
                 <v-btn
-                  v-if="!connectionState.ok"
+                  v-if="!connectionState.ok && !requiresPasswordReentry && !authPairMismatch"
                   size="x-small"
                   variant="text"
                   @click="testConnect"
@@ -377,9 +404,20 @@
                   重试
                 </v-btn>
               </div>
-              <div class="connection-footnote">
-                <v-icon size="15">mdi-shield-key-outline</v-icon>
-                <span>连接测试使用当前表单值，密码不会在列表中显示。</span>
+              <div
+                class="credential-test-hint"
+                :class="{
+                  'credential-test-hint--warn': requiresPasswordReentry || authPairMismatch,
+                }"
+              >
+                <v-icon size="15">
+                  {{
+                    requiresPasswordReentry || authPairMismatch
+                      ? 'mdi-alert-circle-outline'
+                      : 'mdi-shield-key-outline'
+                  }}
+                </v-icon>
+                <span>{{ testCredentialHint }}</span>
               </div>
             </div>
           </section>
@@ -434,6 +472,10 @@
     MongoConnectConfig,
     SourceTypeDescriptor,
   } from '@/types/database';
+  import { PASS_SENTINEL } from '@/utils/json-plugin';
+
+  const PASSWORD_REENTRY_MESSAGE = '地址或账号已变更，请重新输入密码后才能保存或测试';
+  const AUTH_PAIR_MESSAGE = '用户名与密码必须同时填写或同时留空';
 
   const props = defineProps({
     sid: Number,
@@ -443,6 +485,8 @@
 
   const form = ref<any>(null);
   const showPassword = ref(false);
+  const hasStoredPassword = ref(false);
+  const initialManagedSignature = ref('');
   const testingConnection = ref(false);
   const connectionState = ref<{ ok: boolean; text: string } | null>(null);
   const dirty = ref(false);
@@ -575,22 +619,158 @@
     return '新增采集源';
   });
 
-  const submitDisabled = computed(() => props.mode === 'edit' && !dirty.value);
+  const hasNewPassword = computed(() =>
+    Boolean(sourceItem.value.pass && sourceItem.value.pass.length > 0)
+  );
+
+  const currentManagedSignature = () => {
+    const username = (sourceItem.value.username || '').trim();
+    if (isMongo.value) {
+      const address = mongoAddress.value
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean);
+      const authDb = (mongoAuthDb.value || '').trim() || (mongoDatabase.value || '').trim();
+      return JSON.stringify({ type: 'MONGODB', username, address, authDb });
+    }
+    if (isEs.value) {
+      const endpoints = esEndpoints.value
+        .split(',')
+        .map(item => item.trim().replace(/\/$/, '').toLowerCase())
+        .filter(Boolean);
+      return JSON.stringify({ type: 'ELASTICSEARCH', username, endpoints });
+    }
+    return JSON.stringify({
+      type: 'RDBMS',
+      username,
+      url: (sourceItem.value.url || '').trim(),
+    });
+  };
+
+  const managedFieldsChanged = computed(
+    () =>
+      props.mode === 'edit' &&
+      initialManagedSignature.value !== '' &&
+      currentManagedSignature() !== initialManagedSignature.value
+  );
+
+  // Strict unlock condition: only typing a non-empty new password clears the guard.
+  const requiresPasswordReentry = computed(
+    () =>
+      props.mode === 'edit' &&
+      hasStoredPassword.value &&
+      managedFieldsChanged.value &&
+      !hasNewPassword.value
+  );
+
+  const hasUsername = computed(() => Boolean((sourceItem.value.username || '').trim()));
+
+  // Matches backend MongoConnectConfig.validate / EsConnectConfig.validate: username and password
+  // must either both be provided or both be blank. On edit with an unchanged stored password,
+  // the stored password counts as present.
+  const hasEffectivePassword = computed(
+    () =>
+      hasNewPassword.value ||
+      (props.mode === 'edit' && hasStoredPassword.value && !requiresPasswordReentry.value)
+  );
+
+  const authPairMismatch = computed(
+    () =>
+      (isMongo.value || isEs.value) &&
+      !requiresPasswordReentry.value &&
+      hasUsername.value !== hasEffectivePassword.value
+  );
+
+  const passwordErrorMessages = computed(() => {
+    if (requiresPasswordReentry.value) return [PASSWORD_REENTRY_MESSAGE];
+    if (authPairMismatch.value && hasUsername.value) return [AUTH_PAIR_MESSAGE];
+    return [];
+  });
+
+  const passwordPlaceholder = computed(() => {
+    if (props.mode === 'edit') {
+      return hasStoredPassword.value ? '已保存密码，留空表示不修改' : '未设置密码，留空则无需填写';
+    }
+    return '请输入密码（无密码可留空）';
+  });
+
+  const testCredentialHint = computed(() => {
+    if (requiresPasswordReentry.value) {
+      return PASSWORD_REENTRY_MESSAGE;
+    }
+    if (authPairMismatch.value) {
+      return AUTH_PAIR_MESSAGE;
+    }
+    if (props.mode === 'edit') {
+      if (hasNewPassword.value) {
+        return '将使用当前输入的新密码测试连接，保存后生效';
+      }
+      if (hasStoredPassword.value) {
+        return '将使用已保存的密码测试连接';
+      }
+      return '当前采集源未设置密码，将使用无密码方式测试连接';
+    }
+    return '连接测试使用当前表单值，密码不会在列表中显示。';
+  });
+
+  const togglePasswordVisibility = () => {
+    if (!hasNewPassword.value) return;
+    showPassword.value = !showPassword.value;
+  };
+
+  const revertPasswordEdit = () => {
+    sourceItem.value.pass = '';
+    showPassword.value = false;
+  };
+
+  watch(hasNewPassword, hasVal => {
+    if (!hasVal) {
+      showPassword.value = false;
+    }
+  });
+
+  const submitDisabled = computed(
+    () =>
+      requiresPasswordReentry.value ||
+      authPairMismatch.value ||
+      (props.mode === 'edit' && !dirty.value)
+  );
 
   const submitLabel = computed(() => (props.mode === 'edit' ? '保存修改' : '创建采集源'));
 
   // Why: the source form is long; leaving by Esc/backdrop must not silently drop edits
   const initialSnapshot = ref('');
+  const currentFormSnapshot = () =>
+    JSON.stringify({
+      source: sourceItem.value,
+      connectType: connectType.value,
+      mongoAddress: mongoAddress.value,
+      mongoDatabase: mongoDatabase.value,
+      mongoAuthDb: mongoAuthDb.value,
+      mongoOptions: mongoOptions.value,
+      esEndpoints: esEndpoints.value,
+      esOptions: esOptions.value,
+    });
   const isDirty = () =>
-    initialSnapshot.value !== '' && JSON.stringify(sourceItem.value) !== initialSnapshot.value;
+    initialSnapshot.value !== '' && currentFormSnapshot() !== initialSnapshot.value;
 
   const markClean = () => {
-    initialSnapshot.value = JSON.stringify(sourceItem.value);
+    initialSnapshot.value = currentFormSnapshot();
+    initialManagedSignature.value = currentManagedSignature();
     dirty.value = false;
   };
 
   watch(
-    sourceItem,
+    [
+      sourceItem,
+      connectType,
+      mongoAddress,
+      mongoDatabase,
+      mongoAuthDb,
+      mongoOptions,
+      esEndpoints,
+      esOptions,
+    ],
     () => {
       dirty.value = isDirty();
     },
@@ -689,9 +869,25 @@
       return;
     }
 
+    if (requiresPasswordReentry.value) {
+      notify(PASSWORD_REENTRY_MESSAGE, 'error');
+      return;
+    }
+    if (authPairMismatch.value) {
+      notify(AUTH_PAIR_MESSAGE, 'error');
+      return;
+    }
+
+    const payload: EtlSource = {
+      ...sourceItem.value,
+      // On edit with blank password, send empty string (never clear stored password on backend).
+      pass: props.mode === 'edit' && !hasNewPassword.value ? '' : sourceItem.value.pass,
+    };
+
     sourceService
-      .save(sourceItem.value)
+      .save(payload)
       .then(() => {
+        showPassword.value = false;
         markClean();
         notify('保存成功', 'success');
         emit('save');
@@ -703,10 +899,19 @@
   };
 
   const close = () => {
+    showPassword.value = false;
     emit('closeDialog');
   };
 
   const testConnect = async () => {
+    if (requiresPasswordReentry.value) {
+      notify(PASSWORD_REENTRY_MESSAGE, 'warning');
+      return;
+    }
+    if (authPairMismatch.value) {
+      notify(AUTH_PAIR_MESSAGE, 'warning');
+      return;
+    }
     try {
       applyConnectConfig();
     } catch (error) {
@@ -717,20 +922,30 @@
       notify('请先填写 JDBC 连接地址', 'warning');
       return;
     }
+    const usingStored = props.mode === 'edit' && !hasNewPassword.value && hasStoredPassword.value;
+    const usingNewInEdit = props.mode === 'edit' && hasNewPassword.value;
     testingConnection.value = true;
     connectionState.value = null;
     try {
       const resp = await sourceService.testConnection({
         url: sourceItem.value.url,
         username: sourceItem.value.username,
-        password: sourceItem.value.pass,
+        // Send PASS_SENTINEL only as an edit-mode request protocol value when reusing stored password.
+        password: usingStored ? PASS_SENTINEL : sourceItem.value.pass,
         sourceId: sourceItem.value.id > 0 ? sourceItem.value.id : undefined,
         dbType: sourceItem.value.dbType,
         connectConfig: sourceItem.value.connectConfig,
       });
-      connectionState.value = resp
-        ? { ok: true, text: '连接成功，可以保存配置' }
-        : { ok: false, text: '连接失败，请检查地址与账号密码' };
+      if (resp) {
+        const okText = usingNewInEdit
+          ? '使用当前输入的新密码测试成功，保存后生效'
+          : usingStored
+            ? '已使用已保存的密码测试连接成功'
+            : '连接成功，可以保存配置';
+        connectionState.value = { ok: true, text: okText };
+      } else {
+        connectionState.value = { ok: false, text: '连接失败，请检查地址与账号密码' };
+      }
     } catch (error: any) {
       connectionState.value = { ok: false, text: '连接失败：' + (error?.message || error) };
     } finally {
@@ -739,7 +954,14 @@
   };
 
   watch(
-    () => [sourceItem.value.url, sourceItem.value.username, sourceItem.value.pass],
+    () => [
+      sourceItem.value.url,
+      sourceItem.value.username,
+      sourceItem.value.pass,
+      mongoAddress.value,
+      mongoAuthDb.value,
+      esEndpoints.value,
+    ],
     () => {
       connectionState.value = null;
     }
@@ -762,9 +984,14 @@
   };
 
   const initializeForm = () => {
+    showPassword.value = false;
+    connectionState.value = null;
     if (props.mode === 'add') {
-      sourceItem.value = { ...defaultSourceItem };
+      hasStoredPassword.value = false;
+      sourceItem.value = { ...defaultSourceItem, pass: '' };
       applyCloneData();
+      // Cloned sources must always enter a fresh password and never carry over sentinel/stored flag.
+      sourceItem.value.pass = '';
       markClean();
       return;
     }
@@ -777,9 +1004,11 @@
       sourceService
         .get(Number(props.sid))
         .then(resp => {
-          // null 表示自然日，转成空串才能命中下拉项，否则会显示成原始值
+          hasStoredPassword.value = Boolean(resp.hasStoredPassword);
+          // null 表示自然日，转成空串才能命中下拉项；密码框始终初始为空，绝不绑定 sentinel
           sourceItem.value = {
             ...resp,
+            pass: '',
             calendar: resp.calendar ?? '',
             insightConfig: {
               ...defaultSourceItem.insightConfig,
@@ -1551,5 +1780,39 @@
   .source-editor-card .field-hint,
   .source-editor-card .connection-footnote {
     display: none;
+  }
+
+  .source-editor-card .field-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .source-editor-card .password-revert-btn {
+    min-width: auto;
+    height: 22px;
+    padding: 0 4px;
+  }
+
+  .source-editor-card .password-security-hint {
+    margin: 4px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--ds-text-muted);
+  }
+
+  .source-editor-card .credential-test-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--ds-text-muted);
+  }
+
+  .source-editor-card .credential-test-hint--warn {
+    color: rgb(var(--v-theme-error));
   }
 </style>

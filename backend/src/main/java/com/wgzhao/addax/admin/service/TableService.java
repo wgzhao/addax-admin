@@ -16,6 +16,8 @@ import com.wgzhao.addax.admin.model.EtlTable;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
+import com.wgzhao.addax.admin.security.SecretMigrationService;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import jakarta.persistence.EntityManager;
 import com.wgzhao.addax.admin.service.target.TargetAdapterRegistry;
@@ -29,6 +31,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -69,6 +73,8 @@ public class TableService
     private final TargetContractService targetContractService;
     private final CollectionScopeService collectionScopeService;
     private final FailureRecorder failureRecorder;
+    private final PluginConfigSecretValidator pluginConfigSecretValidator;
+    private final SecretMigrationService secretMigrationService;
 
     /**
      * Columns the collection-table list may sort by. Sorting straight from a request parameter let
@@ -555,8 +561,15 @@ public class TableService
         if (allowedSourceIds != null && allowedSourceIds.isEmpty()) {
             return Page.empty(pageable);
         }
+        Collection<Long> restrictTableIds = null;
+        if (Boolean.TRUE.equals(criteria.hasLegacyPluginSecret())) {
+            restrictTableIds = secretMigrationService.findLegacyPluginSecretTableIds();
+            if (restrictTableIds.isEmpty()) {
+                return Page.empty(pageable);
+            }
+        }
         return vwEtlTableWithSourceRepo.findAll(
-            TableSpecifications.byCriteria(criteria, allowedSourceIds), pageable);
+            TableSpecifications.byCriteria(criteria, allowedSourceIds, restrictTableIds), pageable);
     }
 
     /**
@@ -861,6 +874,7 @@ public class TableService
             table.setRetiredAt(LocalDateTime.now());
             table.setRetiredBy(username == null ? "" : username);
             etlTableRepo.save(table);
+            invalidateEncryptionStatusAfterCommit();
         }
     }
 
@@ -881,6 +895,7 @@ public class TableService
         table.setRetiredAt(null);
         table.setRetiredBy(null);
         etlTableRepo.save(table);
+        invalidateEncryptionStatusAfterCommit();
     }
 
     /**
@@ -903,6 +918,7 @@ public class TableService
     @Transactional
     public EtlTable createTable(EtlTable etl, CollectionScopeService.RouteSnapshot snapshot)
     {
+        pluginConfigSecretValidator.validateForSave(etl.getReaderPluginConfig(), etl.getWriterPluginConfig());
         CollectionScopeService.RouteSnapshot effective = snapshot != null
             ? snapshot
             : collectionScopeService.snapshotRoutes(
@@ -910,12 +926,14 @@ public class TableService
         collectionScopeService.assertCreatable(etl, effective);
         EtlTable saved = etlTableRepo.save(etl);
         effective.add(saved);
+        invalidateEncryptionStatusAfterCommit();
         return saved;
     }
 
     @Transactional
     public EtlTable updateTable(EtlTable etl, String username)
     {
+        pluginConfigSecretValidator.validateForSave(etl.getReaderPluginConfig(), etl.getWriterPluginConfig());
         EtlTable existing = etlTableRepo.findById(etl.getId())
             .orElseThrow(() -> new ApiException(404, "Table not found"));
         // Keep omitted route fields from silently moving the definition to the default target.
@@ -935,7 +953,9 @@ public class TableService
             collectionScopeService.applyRouteKeys(etl);
         }
         setChangedBy(username);
-        return etlTableRepo.save(etl);
+        EtlTable saved = etlTableRepo.save(etl);
+        invalidateEncryptionStatusAfterCommit();
+        return saved;
     }
 
     private boolean routeChanged(EtlTable before, EtlTable after)
@@ -973,9 +993,31 @@ public class TableService
             .toList();
         CollectionScopeService.RouteSnapshot snapshot = collectionScopeService.snapshotRoutes(sids);
         for (EtlTable table : tables) {
+            pluginConfigSecretValidator.validateForSave(table.getReaderPluginConfig(), table.getWriterPluginConfig());
             collectionScopeService.assertCreatable(table, snapshot);
         }
-        return etlTableRepo.saveAll(tables);
+        List<EtlTable> saved = etlTableRepo.saveAll(tables);
+        invalidateEncryptionStatusAfterCommit();
+        return saved;
+    }
+
+    private void invalidateEncryptionStatusAfterCommit()
+    {
+        if (secretMigrationService == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization()
+            {
+                @Override
+                public void afterCommit()
+                {
+                    secretMigrationService.invalidateStatusCache();
+                }
+            });
+            return;
+        }
+        secretMigrationService.invalidateStatusCache();
     }
 
     /**

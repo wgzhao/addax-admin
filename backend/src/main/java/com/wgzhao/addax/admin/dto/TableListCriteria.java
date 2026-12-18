@@ -34,6 +34,7 @@ public record TableListCriteria(
     LocalDate updatedFrom,
     LocalDate updatedTo,
     String sortField,
-    String sortOrder)
+    String sortOrder,
+    Boolean hasLegacyPluginSecret)
 {
 }
