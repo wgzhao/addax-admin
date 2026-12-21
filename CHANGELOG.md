@@ -1,5 +1,37 @@
 # Changelog
 
+## 4.12.0
+
+### Added
+
+- 统一凭据落库加密（ADR-0025，#221/#222）：新增 `SecretCipher`（AES-256-GCM、`enc:v2:<keyFp>:<iv>:<ct>`、AAD 绑定、fail-closed 启动强校验与双密钥解密），采集源密码、目标端连接密码及告警通道密文统一由主密钥 `ADDAX_SECRET_KEY` 加密落库，旧版 `v1:` 告警密文保持只读兼容。
+- 作业占位符延迟注入与执行快照脱敏（#222）：`etl_job` 模板仅存密码占位符，不再持久化明文凭据；实际执行前通过 Jackson AST 在内存注入密文解密结果，写入 `0600` 权限临时作业文件并在 `finally` 中清理（配套 `TempJobFileCleaner` 兜底清理过期文件并保护活跃运行租约）；`etl_execution.job_snapshot` 自动递归脱敏，`job_digest` 改基于脱敏 JSON 计算。
+- 离线密钥轮换与迁移工具 `rotate-secrets`（#222）：新增 `--rotate-secrets` CLI（`scripts/service.sh rotate-secrets`、Docker 镜像内 `addax-rotate-secrets`），默认 `--dry-run` 零写库演练，支持 `--apply` 幂等迁移明文/`v1:`/旧密钥（带 CAS 并发保护与脱敏审计）、`--scope`、`--json` 及可选 `--scrub-job-snapshots` 清理历史执行快照明文；退出码严格区分 `0`（成功）、`1`（部分失败）、`2`（参数错误）、`3`（密钥/DB 异常）。
+- 凭据加密状态监控与插件敏感键治理（#222）：新增管理员专属 `GET /system/encryption-status`（30s TTL 缓存 + 写后主动失效、零解密统计）与集群节点 `secretKeyFingerprint`/`secretCipherVersion` 心跳上报；前端「系统状态」页新增「凭据加密状态」卡片，展示待迁移计数、多节点指纹漂移告警、一键复制 `rotate-secrets` 命令及遗留敏感键采集表筛选入口（`GET /tables?hasLegacyPluginSecret=true`）；自定义插件配置保存前与服务端同步拦截敏感键（HTTP 400）。
+- 部署与运维支持（#222）：`.env.example`、`docker-compose.yml`、`backend/config/env.template.sh`、`scripts/bundle/host/install.sh` 与双语安装/升级/配置/排障手册全面接入 `ADDAX_SECRET_KEY`、`ADDAX_SECRET_KEY_PREVIOUS` 与 `ADDAX_SECRET_AUTO_MIGRATE`；主机安装脚本首次安装自动生成高熵密钥并设 `0600` 权限，升级缺少密钥时输出强警告。
+
+### Changed
+
+- **密码与作业接口契约变更**（#222）：
+  - `SourceView` 与 `EtlTargetView` 不再返回 `pass`/`password` 字段与 `**UNCHANGED**` 哨兵值，改为按角色裁剪的布尔字段 `hasStoredPassword`；新建采集源/目标端允许空密码并拒绝 `**UNCHANGED**` 哨兵（HTTP 400），MongoDB/Elasticsearch 校验用户名与密码成对填写。
+  - 修改受管连接字段（如连接地址、用户名、HDFS `hadoopConfig` 等）时，所有角色均须重新输入非空密码，防止通过改连外部地址窃取已存凭据；接口测试连接与表单健康检查同步执行该护栏。
+  - `GET /tables/{id}/addax-job` 响应结构升级为 `AddaxJobView`（`{ kind: "snapshot" | "template", job: string }`），前端作业查看页严格区分执行快照与占位符模板横幅，不提供可执行作业导出。
+- 告警通道加密 `AlertSecretCipher` 委托统一 `SecretCipher`，`ALERT_SECRET_KEY` 标记为已废弃（仅作旧 `v1:` 密文只读兼容）；`AuditSanitizer.isSensitiveKey` 统一收口敏感键脱敏口径。
+
+### Fixed
+
+- 修复存量历史表最新执行缺少 `job_snapshot` 时打开「采集作业配置」页返回 404 的问题：改为回退渲染占位符模板，并保证模板渲染失败与执行作业 404 均返回中文可操作提示（#222）。
+- 修复模板渲染路径在干净插件配置上多余触发解密的问题，改为惰性解密（#222）。
+
+### 升级提示
+
+- **强制停机升级（禁止滚动升级与新旧版本混跑）**：本版本新增数据库迁移 `V0013`（删除 `vw_etl_table_with_source` → 将 `etl_source.pass` 扩宽为 `text` → 清空旧 `etl_job` 明文模板缓存 → 同事务重建视图），旧节点无法解析 `enc:v2:` 密文与新 API 契约。升级必须严格执行：**备份数据库 → 停止全部旧节点 → 所有节点配置相同的 `ADDAX_SECRET_KEY` → 全量升级并启动新节点 → 执行 `rotate-secrets` 演练与 `--apply` 迁移存量凭据**。
+- **必填环境变量 `ADDAX_SECRET_KEY`（fail-closed）**：应用启动强制校验 `ADDAX_SECRET_KEY`（至少 32 字符高熵随机值，推荐使用 `openssl rand -base64 32`），缺失、使用占位符或低熵弱值时**直接拒绝启动**；多节点必须配置完全相同的密钥。
+- **密钥与备份安全保管**：`ADDAX_SECRET_KEY` 必须独立于数据库备份妥善保管（丢失将导致已加密凭据永久无法解密）；升级前的 `pg_dump` 备份仍包含历史明文，确认升级稳定且超出回滚窗口后请按保留策略销毁。
+- **存量凭据与历史快照处理**：`ADDAX_SECRET_AUTO_MIGRATE` 默认为 `false`，启动后存量明文与旧 `v1:` 告警密文保持只读兼容（若有 `v1:` 告警通道请保留原 `ALERT_SECRET_KEY` 直至迁移完成）；请执行 `bin/service.sh rotate-secrets --apply`（Docker 为 `docker compose exec app addax-rotate-secrets --apply`）完成全量加密迁移。如需原地清洗近 30 条历史 `etl_execution.job_snapshot` 明文，可执行 `rotate-secrets --scrub-job-snapshots --apply`（**不可逆**，会同步重算更新历史 `job_digest`）。
+- **API 不兼容变更**：`SourceView` / `EtlTargetView` 移除明文密码与 `**UNCHANGED**` 哨兵、新增 `hasStoredPassword`；`GET /tables/{id}/addax-job` 返回 `{kind, job}`；外部集成脚本需同步适配。
+- **回滚顺序**：必须遵循「停新版本 → 确认旧 `JWT_SECRET`/`ALERT_SECRET_KEY` 可用 → 恢复升级前数据库备份与旧配置 → 启动旧版本」，切勿只回退代码而不恢复数据库。详见 `docs/manual/install/05-upgrade.md`。
+
 ## 4.11.0
 
 ### Added

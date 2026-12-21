@@ -1,7 +1,7 @@
 # Addax Admin 产品路线图
 
 > 本文是产品层面的规划，与 `CONTEXT.md`（术语）、`docs/adr/`（架构决策）配合使用。
-> 状态：P0 启动中（2026-11-14）。
+> 状态：P0/P1 及数据安全（ADR-0025）已完成（2026-12-21）。
 
 ## 定位
 
@@ -42,7 +42,7 @@
 ### P2 —— 按需
 
 6. **配置版本回滚** —— 字段映射变更 diff + 回滚（现有 change log 为追加式）。
-7. **数据安全** —— 源/目标密码落库加密 + 密钥轮换。见 [ADR-0025](adr/0025-credential-encryption-and-key-rotation.md)。
+7. **数据安全** ✅ PR #222 —— 源/目标密码落库加密 + 密钥轮换。见 [ADR-0025](adr/0025-credential-encryption-and-key-rotation.md)。
 8. **Doris 写入抽离** —— 独立目标适配器。
 
 ## P0 详情
