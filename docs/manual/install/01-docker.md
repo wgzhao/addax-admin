@@ -38,9 +38,12 @@ mkdir addax-admin && cd addax-admin
 RELEASE_TAG=v4.6.0
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/docker-compose.yml"
 
-# 3. 可选：准备环境变量文件
+# 3. 准备环境变量文件并生成必填的凭据加密主密钥
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/.env.example"
 cp .env.example .env
+# ADDAX_SECRET_KEY 为必填高熵密钥（至少 32 字符），缺失、留空或保留示例占位符时应用将拒绝启动（fail-closed）
+sed -i.bak "s|^ADDAX_SECRET_KEY=.*|ADDAX_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm -f .env.bak
+chmod 600 .env
 
 # 4. 拉取镜像并启动（镜像版本与 RELEASE_TAG 保持一致）
 export VERSION="${RELEASE_TAG#v}"   # 同一 shell 内后续 compose 命令都会沿用
@@ -72,6 +75,9 @@ docker compose -f docker-compose.yml ps
 ```bash
 git clone https://github.com/wgzhao/addax-admin.git
 cd addax-admin
+cp .env.example .env
+sed -i.bak "s|^ADDAX_SECRET_KEY=.*|ADDAX_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm -f .env.bak
+chmod 600 .env
 docker compose up -d --build
 ```
 
@@ -277,7 +283,17 @@ docker compose up -d
 | `FRONTEND_PORT`                                                   | `50080`                     | 前端映射到宿主机的端口                       |
 | `LOG_DIR`                                                         | `/app/logs`                 | 后端日志目录（容器内）                       |
 | `WEIGHT`                                                          | `1.0`                       | 节点默认并发权重（回退值），对应 `node.concurrency.weight`；系统配置中的节点权重优先 |
-| `ALERT_SECRET_KEY`                                                | 空                          | 告警通道配置加密密钥                         |
+| `ADDAX_SECRET_KEY`                                                | **无默认值（必填）**         | 统一凭据落库加密主密钥（至少 32 字符高熵随机值，如 `openssl rand -base64 32`）；缺失、占位符或弱值时启动 fail-closed 拒绝运行 |
+| `ADDAX_SECRET_KEY_PREVIOUS`                                       | 空                          | 密钥轮换期旧主密钥；轮换期间用于解密旧密文，执行 `docker compose exec app addax-rotate-secrets --apply` 完成后清空 |
+| `ADDAX_SECRET_AUTO_MIGRATE`                                       | `false`                     | 启动时是否自动迁移存量明文与旧密文；默认关闭，推荐通过离线 CLI `addax-rotate-secrets --apply` 执行 |
+| `ALERT_SECRET_KEY`                                                | 空                          | **[已废弃]** 仅用于存量 `v1:` 告警通道密文只读解密迁移；新写入统一使用 `ADDAX_SECRET_KEY` |
+
+> 容器镜像内置离线轮换工具 `addax-rotate-secrets`（默认 `--dry-run` 演练不写库，显式传入 `--apply` 落库）：
+>
+> ```bash
+> docker compose exec app addax-rotate-secrets           # 仅统计待迁移/轮换数量（dry-run）
+> docker compose exec app addax-rotate-secrets --apply   # 加密存量明文并迁移历史密文到当前主密钥
+> ```
 
 更完整的运行参数说明见 [系统配置](04-config.md)。
 
@@ -297,6 +313,7 @@ docker compose up -d
 3. 使用 Nginx 或反向代理配置 HTTPS。
 4. 按最小权限原则准备源端、目标端数据库账号。
 5. 首次登录后修改 `admin` 的默认密码。
+6. 妥善独立保管 `ADDAX_SECRET_KEY`：严禁将密钥与数据库备份存放在同一位置，丢失密钥将导致库内已加密凭据无法解密；多节点部署时所有节点必须使用完全一致的 `ADDAX_SECRET_KEY`。
 
 ## 更新部署
 

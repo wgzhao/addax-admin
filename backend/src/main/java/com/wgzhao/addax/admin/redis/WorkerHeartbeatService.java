@@ -1,5 +1,6 @@
 package com.wgzhao.addax.admin.redis;
 
+import com.wgzhao.addax.admin.security.SecretCipher;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import lombok.Getter;
@@ -41,6 +42,7 @@ public class WorkerHeartbeatService
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final MasterElectionService electionService;
+    private final SecretCipher secretCipher;
 
     // References to runtime counters — set by TaskQueueManagerV2Impl after init
     private volatile int concurrentLimit = 1;
@@ -50,11 +52,13 @@ public class WorkerHeartbeatService
 
     public WorkerHeartbeatService(StringRedisTemplate redisTemplate,
                                   ObjectMapper objectMapper,
-                                  MasterElectionService electionService)
+                                  MasterElectionService electionService,
+                                  SecretCipher secretCipher)
     {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.electionService = electionService;
+        this.secretCipher = secretCipher;
     }
 
     /**
@@ -119,6 +123,21 @@ public class WorkerHeartbeatService
      */
     public List<WorkerInfo> getAliveWorkers()
     {
+        try {
+            return getAliveWorkersStrict();
+        }
+        catch (Exception e) {
+            log.warn("Failed to scan worker heartbeats", e);
+            return List.of();
+        }
+    }
+
+    /**
+     * Strict variant that propagates Redis failures so safety guards (such as mixed-version
+     * auto-migration checks) can fail closed instead of assuming no peers exist.
+     */
+    public List<WorkerInfo> getAliveWorkersStrict()
+    {
         List<WorkerInfo> result = new ArrayList<>();
         Instant cutoff = Instant.now().minusSeconds(STALE_THRESHOLD_SECONDS);
         ScanOptions options = ScanOptions.scanOptions().match(WORKER_KEY_PREFIX + "*").count(100).build();
@@ -137,9 +156,6 @@ public class WorkerHeartbeatService
                     log.debug("Failed to parse worker heartbeat for key={}: {}", key, e.getMessage());
                 }
             }
-        }
-        catch (Exception e) {
-            log.warn("Failed to scan worker heartbeats", e);
         }
         return result;
     }
@@ -176,7 +192,9 @@ public class WorkerHeartbeatService
             weight,
             sourceRunning,
             sourceRunningNegative,
-            Instant.now()
+            Instant.now(),
+            SecretCipher.CURRENT_VERSION,
+            secretCipher == null ? null : secretCipher.getActiveKeyFingerprint()
         );
     }
 
@@ -207,6 +225,27 @@ public class WorkerHeartbeatService
         Map<Integer, Integer> sourceRunning,
         /** Per-source counters below zero; null for heartbeats written by an older build. */
         Map<Integer, Integer> sourceRunningNegative,
-        Instant lastSeen
-    ) {}
+        Instant lastSeen,
+        /** Secret cipher protocol version (2 for enc:v2); 0 for heartbeats written by an older build. */
+        int secretCipherVersion,
+        /** Active 8-char hex key fingerprint; null for heartbeats written by an older build. */
+        String secretKeyFingerprint
+    )
+    {
+        /** Backward-compatible constructor for tests and legacy heartbeat fixtures. */
+        public WorkerInfo(
+            String instanceId,
+            String host,
+            int availableSlots,
+            int running,
+            int concurrentLimit,
+            double weight,
+            Map<Integer, Integer> sourceRunning,
+            Map<Integer, Integer> sourceRunningNegative,
+            Instant lastSeen)
+        {
+            this(instanceId, host, availableSlots, running, concurrentLimit, weight,
+                sourceRunning, sourceRunningNegative, lastSeen, 0, null);
+        }
+    }
 }

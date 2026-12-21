@@ -221,6 +221,7 @@
                       variant="text"
                       prepend-icon="mdi-lan-connect"
                       :loading="testingTarget"
+                      :disabled="requiresPasswordReentry"
                       @click="testConnectPayload"
                     >
                       测试连接
@@ -285,17 +286,31 @@
                     />
                   </div>
                   <div class="field">
-                    <label class="field-label" for="target-pass">连接密码</label>
+                    <div class="d-flex align-center justify-space-between">
+                      <label class="field-label" for="target-pass">连接密码</label>
+                      <v-btn
+                        v-if="isEditMode && hasNewPassword"
+                        size="x-small"
+                        variant="text"
+                        color="primary"
+                        class="px-1"
+                        @click="revertPasswordEdit"
+                      >
+                        撤销修改
+                      </v-btn>
+                    </div>
                     <v-text-field
                       id="target-pass"
                       v-model="connectForm.password"
-                      :type="showPassword ? 'text' : 'password'"
+                      :type="hasNewPassword && showPassword ? 'text' : 'password'"
+                      :placeholder="passwordPlaceholder"
+                      :error-messages="requiresPasswordReentry ? [PASSWORD_REENTRY_MESSAGE] : []"
                       variant="outlined"
                       density="compact"
                       hide-details="auto"
                       autocomplete="new-password"
                     >
-                      <template #append-inner>
+                      <template v-if="hasNewPassword" #append-inner>
                         <v-btn
                           icon
                           size="x-small"
@@ -309,12 +324,21 @@
                         </v-btn>
                       </template>
                     </v-text-field>
+                    <p class="text-caption text-medium-emphasis mt-1 mb-0">
+                      出于安全考虑不回显已保存密码
+                    </p>
+                  </div>
+                  <div class="field span-2">
+                    <p class="text-caption text-medium-emphasis mb-0">
+                      <v-icon size="14" class="mr-1">mdi-shield-key-outline</v-icon>
+                      {{ testCredentialHint }}
+                    </p>
                   </div>
                   <div v-if="showConnectJson" class="field span-2">
                     <label class="field-label" for="target-connect-json">连接配置 JSON</label>
                     <v-textarea
                       id="target-connect-json"
-                      :model-value="form.connectConfig"
+                      :model-value="connectConfigPreview"
                       variant="outlined"
                       density="compact"
                       rows="3"
@@ -411,6 +435,7 @@
                       variant="text"
                       prepend-icon="mdi-lan-connect"
                       :loading="healthCheckRunning"
+                      :disabled="requiresPasswordReentry"
                       @click="runHealthCheck"
                     >
                       校验目标端
@@ -609,8 +634,10 @@
         </v-card-text>
         <v-card-actions class="ds-dialog-actions">
           <v-spacer />
-          <v-btn variant="text" @click="dialogVisible = false">取消</v-btn>
-          <v-btn color="primary" variant="flat" @click="save">保存</v-btn>
+          <v-btn variant="text" @click="closeDialog">取消</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="requiresPasswordReentry" @click="save">
+            保存
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-navigation-drawer>
@@ -634,6 +661,7 @@
   import { notify } from '@/stores/notifier';
   import targetService, { type DialectInfo } from '@/service/target-service';
   import { HDFS_STORAGE_FORMATS, HDFS_COMPRESS_FORMATS } from '@/utils/constants';
+  import { PASS_SENTINEL, canonicalizeJsonValue } from '@/utils/json-plugin';
   import settingsService from '@/service/settings-service';
   import type { EtlTarget, SysItem } from '@/types/database';
   import type { DataTableHeader } from 'vuetify';
@@ -651,6 +679,9 @@
   const testingTarget = ref(false);
   const showConnectJson = ref(false);
   const showPassword = ref(false);
+  const hasStoredPassword = ref(false);
+  const initialManagedSignature = ref('');
+  const PASSWORD_REENTRY_MESSAGE = '地址或账号已变更，请重新输入密码后才能保存或测试';
   const searchValue = ref('');
   const confirmState = ref<{
     open: boolean;
@@ -737,6 +768,116 @@
   const isHdfsTarget = computed(() => targetKind.value === 'hdfs');
   const isRdbmsTarget = computed(() => targetKind.value === 'rdbms');
   const isDorisTarget = computed(() => targetKind.value === 'doris');
+  const isEditMode = computed(() => Boolean(form.value.id));
+  const hasNewPassword = computed(() =>
+    Boolean(connectForm.value.password && connectForm.value.password.length > 0)
+  );
+
+  const currentManagedSignature = () => {
+    const base = {
+      kind: targetKind.value,
+      url: (connectForm.value.url || '').trim(),
+      username: (connectForm.value.username || '').trim(),
+    };
+    if (isDorisTarget.value) {
+      return JSON.stringify({
+        ...base,
+        loadUrl: parseLoadUrl(connectForm.value.dorisLoadUrl),
+      });
+    }
+    if (isHdfsTarget.value) {
+      // Compare hadoopConfig by full canonical key-value map so no routing/auth key is missed.
+      let hadoopMap: unknown = {};
+      const rawHadoop = (connectForm.value.hadoopConfig || '').trim();
+      if (rawHadoop) {
+        try {
+          hadoopMap = canonicalizeJsonValue(JSON.parse(rawHadoop));
+        } catch {
+          hadoopMap = rawHadoop;
+        }
+      }
+      return JSON.stringify({
+        ...base,
+        defaultFS: (connectForm.value.defaultFS || '').trim(),
+        enableKerberos: Boolean(connectForm.value.enableKerberos),
+        hadoopConfig: hadoopMap,
+      });
+    }
+    return JSON.stringify(base);
+  };
+
+  const managedFieldsChanged = computed(
+    () =>
+      isEditMode.value &&
+      initialManagedSignature.value !== '' &&
+      currentManagedSignature() !== initialManagedSignature.value
+  );
+
+  // Strict unlock condition: only entering a non-empty new password unlocks save & check buttons.
+  const requiresPasswordReentry = computed(
+    () =>
+      isEditMode.value &&
+      hasStoredPassword.value &&
+      managedFieldsChanged.value &&
+      !hasNewPassword.value
+  );
+
+  const passwordPlaceholder = computed(() => {
+    if (isEditMode.value) {
+      return hasStoredPassword.value ? '已保存密码，留空表示不修改' : '未设置密码，留空则无需填写';
+    }
+    return '请输入密码（无密码可留空）';
+  });
+
+  const testCredentialHint = computed(() => {
+    if (requiresPasswordReentry.value) {
+      return PASSWORD_REENTRY_MESSAGE;
+    }
+    if (isEditMode.value) {
+      if (hasNewPassword.value) {
+        return '将使用当前输入的新密码测试连接，保存后生效';
+      }
+      if (hasStoredPassword.value) {
+        return '将使用已保存的密码测试连接';
+      }
+      return '当前目标端未设置密码，将使用无密码方式测试连接';
+    }
+    return '新建目标端将使用当前表单密码测试连接';
+  });
+
+  const revertPasswordEdit = () => {
+    connectForm.value.password = '';
+    showPassword.value = false;
+  };
+
+  const closeDialog = () => {
+    showPassword.value = false;
+    dialogVisible.value = false;
+  };
+
+  watch(hasNewPassword, hasVal => {
+    if (!hasVal) {
+      showPassword.value = false;
+    }
+  });
+
+  watch(dialogVisible, open => {
+    if (!open) {
+      showPassword.value = false;
+    }
+  });
+
+  // Read-only JSON preview never emits password or PASS_SENTINEL.
+  const connectConfigPreview = computed(() => {
+    if (!form.value.connectConfig) return '{}';
+    try {
+      const obj = JSON.parse(form.value.connectConfig) as Record<string, unknown>;
+      delete obj.password;
+      return JSON.stringify(obj, null, 2);
+    } catch {
+      return '{}';
+    }
+  });
 
   // wD is a Doris-only contract: showing it for an RDBMS/HDFS target lets the operator fill
   // Stream Load fields that a later save would have to discard. The type is the way in; selecting
@@ -995,7 +1136,8 @@
       const obj = JSON.parse(target.connectConfig);
       connectForm.value.url = obj.url || '';
       connectForm.value.username = obj.username || '';
-      connectForm.value.password = obj.password || '';
+      // Never prefill password or PASS_SENTINEL into the password input.
+      connectForm.value.password = '';
       connectForm.value.driverClassName = obj.driverClassName || '';
       connectForm.value.driverPath = obj.driverPath || '';
       connectForm.value.defaultFS = obj.defaultFS || '';
@@ -1039,7 +1181,9 @@
   const openCreate = () => {
     form.value = blankForm();
     form.value.writerTemplateKey = form.value.targetType === 'HDFS' ? 'wH' : 'wR';
+    hasStoredPassword.value = false;
     parseConnectConfig(form.value);
+    initialManagedSignature.value = currentManagedSignature();
     showConnectJson.value = false;
     showPassword.value = false;
     dialogVisible.value = true;
@@ -1049,7 +1193,9 @@
 
   const openEdit = (item: EtlTarget) => {
     form.value = { ...item };
+    hasStoredPassword.value = Boolean(item.hasStoredPassword);
     parseConnectConfig(form.value);
+    initialManagedSignature.value = currentManagedSignature();
     showConnectJson.value = false;
     showPassword.value = false;
     dialogVisible.value = true;
@@ -1057,7 +1203,22 @@
     loadHealthCheckPlan();
   };
 
+  const buildPayloadWithPasswordMode = (forFormCheck: boolean): EtlTarget => {
+    syncConnectConfig();
+    const copy: EtlTarget = JSON.parse(JSON.stringify(form.value));
+    if (isEditMode.value && !hasNewPassword.value) {
+      const obj = JSON.parse(copy.connectConfig || '{}') as Record<string, unknown>;
+      obj.password = forFormCheck && hasStoredPassword.value ? PASS_SENTINEL : '';
+      copy.connectConfig = JSON.stringify(obj);
+    }
+    return copy;
+  };
+
   const save = async () => {
+    if (requiresPasswordReentry.value) {
+      notify(PASSWORD_REENTRY_MESSAGE, 'error');
+      return;
+    }
     const { valid } = await targetForm.value.validate();
     if (!valid) return;
     // Keep the adapter type and writer template key a pair; the backend rejects a mismatch.
@@ -1069,13 +1230,14 @@
       form.value.targetType = 'DORIS';
       form.value.writerTemplateKey = 'wD';
     }
-    syncConnectConfig();
+    const payload = buildPayloadWithPasswordMode(false);
     try {
       if (form.value.id) {
-        await targetService.update(form.value.id, form.value);
+        await targetService.update(form.value.id, payload);
       } else {
-        await targetService.create(form.value);
+        await targetService.create(payload);
       }
+      showPassword.value = false;
       notify('保存成功', 'success');
       dialogVisible.value = false;
       await loadTargets();
@@ -1114,11 +1276,23 @@
   };
 
   const testConnectPayload = async () => {
-    syncConnectConfig();
+    if (requiresPasswordReentry.value) {
+      notify(PASSWORD_REENTRY_MESSAGE, 'warning');
+      return;
+    }
+    const usingStored = isEditMode.value && !hasNewPassword.value && hasStoredPassword.value;
+    const usingNewInEdit = isEditMode.value && hasNewPassword.value;
+    const payload = buildPayloadWithPasswordMode(true);
     testingTarget.value = true;
     try {
-      await targetService.testConnectPayload(form.value);
-      notify('连接测试成功', 'success');
+      await targetService.testConnectPayload(payload);
+      if (usingNewInEdit) {
+        notify('使用当前输入的新密码测试成功，保存后生效', 'success');
+      } else if (usingStored) {
+        notify('已使用已保存的密码测试连接成功', 'success');
+      } else {
+        notify('连接测试成功', 'success');
+      }
     } catch (e: any) {
       notify(`连接测试失败: ${e.message || e}`, 'error');
     } finally {
@@ -1131,10 +1305,10 @@
       healthCheckItems.value = [];
       return;
     }
-    if (healthCheckRunning.value) return;
+    if (healthCheckRunning.value || requiresPasswordReentry.value) return;
     try {
-      syncConnectConfig();
-      const plan = await targetService.healthCheckPlan(form.value);
+      const payload = buildPayloadWithPasswordMode(true);
+      const plan = await targetService.healthCheckPlan(payload);
       healthCheckItems.value = plan.items.map(item => ({
         key: item.key,
         label: item.label,
@@ -1153,7 +1327,12 @@
   // 逐项执行真实的检查（含一次 HDFS 写入探针），每完成一项立即打勾。
   const runHealthCheck = async () => {
     if (healthCheckRunning.value) return;
-    syncConnectConfig();
+    if (requiresPasswordReentry.value) {
+      notify(PASSWORD_REENTRY_MESSAGE, 'warning');
+      return;
+    }
+    const usingNewInEdit = isEditMode.value && hasNewPassword.value;
+    const usingStored = isEditMode.value && !hasNewPassword.value && hasStoredPassword.value;
     if (!healthCheckItems.value.length) {
       await loadHealthCheckPlan();
     }
@@ -1163,7 +1342,7 @@
     }
     // Snapshot the payload: edits made while the checklist runs must not silently change what the
     // remaining items are checked against.
-    const payload: EtlTarget = JSON.parse(JSON.stringify(form.value));
+    const payload = buildPayloadWithPasswordMode(true);
     healthCheckItems.value.forEach(item => {
       item.status = 'pending';
       item.message = '';
@@ -1187,6 +1366,10 @@
       const failed = healthCheckItems.value.find(item => item.status === 'fail');
       if (failed) {
         notify(`目标端校验未通过: ${failed.label}`, 'error');
+      } else if (usingNewInEdit) {
+        notify('使用当前输入的新密码校验通过，保存后生效', 'success');
+      } else if (usingStored) {
+        notify('已使用已保存的密码校验通过', 'success');
       } else {
         notify('目标端校验通过', 'success');
       }

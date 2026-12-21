@@ -9,6 +9,9 @@ import com.wgzhao.addax.admin.repository.EtlColumnRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
 import com.wgzhao.addax.admin.repository.SysItemRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
+import com.wgzhao.addax.admin.security.SecretMigrationService;
 import com.wgzhao.addax.admin.service.collection.CollectionScopeService;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
 import com.wgzhao.addax.admin.service.target.TargetAdapterRegistry;
@@ -177,7 +180,9 @@ class ReviewBugFixesTest
             mock(CalendarService.class),
             mock(TargetContractService.class),
             mock(CollectionScopeService.class),
-            mock(FailureRecorder.class)
+            mock(FailureRecorder.class),
+            mock(PluginConfigSecretValidator.class),
+            mock(SecretMigrationService.class)
         ));
 
         CountDownLatch bothEntered = new CountDownLatch(2);
@@ -235,7 +240,8 @@ class ReviewBugFixesTest
             mock(VwEtlTableWithSourceRepo.class),
             mock(SchemaChangeLogService.class),
             mock(AlertService.class),
-            mock(ObjectMapper.class)
+            mock(ObjectMapper.class),
+            mock(CredentialCipherService.class)
         );
 
         assertEquals(

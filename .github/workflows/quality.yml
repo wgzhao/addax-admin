@@ -21,6 +21,8 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Run Maven tests
+        env:
+          ADDAX_SECRET_KEY: ci-test-only-addax-secret-key-0123456789abcdef
         run: mvn -B test
 
   frontend:

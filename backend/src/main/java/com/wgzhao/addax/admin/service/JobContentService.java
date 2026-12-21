@@ -7,13 +7,21 @@ import com.wgzhao.addax.admin.common.JourKind;
 import com.wgzhao.addax.admin.common.TableStatus;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.event.SourceUpdatedEvent;
+import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.exception.IncrementalPositionUnavailableException;
 import com.wgzhao.addax.admin.model.EtlJob;
 import com.wgzhao.addax.admin.model.EtlJour;
+import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlJobRepo;
 import com.wgzhao.addax.admin.repository.EtlTableRepo;
+import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.repository.VwEtlTableWithSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
+import com.wgzhao.addax.admin.security.PluginConfigSecretValidator;
+import com.wgzhao.addax.admin.security.PluginSecretConflictException;
+import com.wgzhao.addax.admin.security.SecretCryptoException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -66,6 +74,10 @@ public class JobContentService
     private final CalendarService calendarService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final CollectionScopeService collectionScopeService;
+    private final EtlTargetRepo etlTargetRepo;
+    private final CredentialCipherService credentialCipherService;
+    private final PluginConfigSecretValidator pluginConfigSecretValidator;
+    private final JobCredentialInjector jobCredentialInjector;
 
     /**
      * 获取指定采集表的采集任务模板内容
@@ -104,6 +116,72 @@ public class JobContentService
             return null;
         }
         return buildJob(etlTable, context, clock, persist ? null : context.effective(), persist);
+    }
+
+    /**
+     * Resolves a validated placeholder template from cache, or renders and persists one on demand
+     * using the same rules as {@link com.wgzhao.addax.admin.service.impl.EtlExecutionPipeline}.
+     * Used by {@code GET /tables/{id}/addax-job} when a table has never executed yet (e.g. right
+     * after V0013 purged legacy plaintext caches).
+     */
+    private static final String DEFAULT_RENDER_FAILURE_MSG =
+        "生成采集任务模板失败：请检查采集源、目标端连接及作业模板配置后重试";
+    private static final String INCREMENTAL_POSITION_UNAVAILABLE_MSG =
+        "目标端增量位点不可用，请检查目标端连接或按业务日期补采";
+
+    public String resolveOrRenderPlaceholderTemplate(long tid)
+    {
+        VwEtlTableWithSource etlTable = vwEtlTableWithSourceRepo.findById(tid)
+            .orElseThrow(() -> new ApiException(404, "采集表不存在"));
+        LocalDateTime clock = LocalDateTime.now();
+        RunDateContext context = calendarService.contextForTable(
+            etlTable.getCalendar(), clock.toLocalDate(), clock.toLocalTime());
+        if (isCacheValid(tid, context.effective(), etlTable.getCalendar())) {
+            String cached = getJobContent(tid);
+            if (jobCredentialInjector.validateCachedTemplate(cached).valid()) {
+                return cached;
+            }
+        }
+        try {
+            return buildJob(etlTable, context, clock, null, true);
+        }
+        catch (PluginSecretConflictException | SecretCryptoException ex) {
+            throw ex;
+        }
+        catch (ApiException ex) {
+            if (containsChinese(ex.getMessage())) {
+                throw ex;
+            }
+            log.warn("Failed to render placeholder job template for tid={} (code={}): {}",
+                tid, ex.getCode(), ex.getMessage());
+            throw new ApiException(ex.getCode(), DEFAULT_RENDER_FAILURE_MSG);
+        }
+        catch (IncrementalPositionUnavailableException ex) {
+            log.warn("Incremental position unavailable while rendering placeholder template for tid={}: {}",
+                tid, ex.getMessage());
+            throw new ApiException(400, INCREMENTAL_POSITION_UNAVAILABLE_MSG);
+        }
+        catch (RuntimeException ex) {
+            log.warn("Failed to render placeholder job template for tid={}", tid, ex);
+            if (containsChinese(ex.getMessage())) {
+                throw new ApiException(500, "生成采集任务模板失败：" + ex.getMessage().trim());
+            }
+            throw new ApiException(500, DEFAULT_RENDER_FAILURE_MSG);
+        }
+    }
+
+    private static boolean containsChinese(String text)
+    {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            Character.UnicodeScript script = Character.UnicodeScript.of(text.charAt(i));
+            if (script == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String buildJob(VwEtlTableWithSource etlTable, RunDateContext context, LocalDateTime clock,
@@ -224,6 +302,13 @@ public class JobContentService
         if (writerConfig == null || writerConfig.isNull()) {
             return job;
         }
+        writerConfig = pluginConfigSecretValidator.reconcileForRender(
+            writerConfig,
+            PluginConfigSecretValidator.WRITER_ROOT,
+            () -> resolveEffectiveWriterPassword(etlTable),
+            etlTable.getId(),
+            tableLabel(etlTable)
+        );
         try {
             JsonNode root = objectMapper.readTree(job);
             JsonNode contentNode = root.path("job").path("content");
@@ -234,10 +319,35 @@ public class JobContentService
             mergeConfigToParameter(contentObject, "writer", writerConfig, etlTable.getId());
             return objectMapper.writeValueAsString(root);
         }
+        catch (PluginSecretConflictException ex) {
+            throw ex;
+        }
         catch (Exception ex) {
             log.warn("Failed to merge writer plugin config, tid={}", etlTable.getId(), ex);
             return job;
         }
+    }
+
+    private String resolveEffectiveWriterPassword(VwEtlTableWithSource etlTable)
+    {
+        if (etlTable == null || etlTable.getTargetId() == null) {
+            return null;
+        }
+        // HDFS writers have no managed writer password slot; only RDBMS/Doris writers carry one.
+        if (targetAdapterRegistry.resolve(etlTable).getFamily() == TargetFamily.HDFS) {
+            return null;
+        }
+        EtlTarget target = etlTargetRepo.findById(etlTable.getTargetId()).orElse(null);
+        return target == null ? null : credentialCipherService.extractTargetPasswordPlain(target);
+    }
+
+    private static String tableLabel(VwEtlTableWithSource etlTable)
+    {
+        if (etlTable == null) {
+            return "";
+        }
+        return etlTable.getSourceDb() + "." + etlTable.getSourceTable()
+            + " -> " + etlTable.getTargetDb() + "." + etlTable.getTargetTable();
     }
 
     private void mergeConfigToParameter(ObjectNode contentObject, String pluginName, JsonNode customConfig, Long tableId)
@@ -377,7 +487,14 @@ public class JobContentService
         ObjectNode reader = adapter.buildReaderJob(table, context);
         if (reader.get("parameter") instanceof ObjectNode parameter)
         {
-            adapter.mergeReaderPluginConfig(parameter, table.getReaderPluginConfig(), table, dateValues);
+            JsonNode sanitizedReaderConfig = pluginConfigSecretValidator.reconcileForRender(
+                table.getReaderPluginConfig(),
+                PluginConfigSecretValidator.READER_ROOT,
+                () -> credentialCipherService.decryptSourcePassword(table),
+                table.getId(),
+                tableLabel(table)
+            );
+            adapter.mergeReaderPluginConfig(parameter, sanitizedReaderConfig, table, dateValues);
         }
         return reader.toString();
     }

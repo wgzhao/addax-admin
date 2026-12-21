@@ -26,12 +26,26 @@
 | `SERVER_PORT`     | `50601`           | 后端监听端口                                                       |
 | `LOG_DIR`         | `./logs`          | 日志目录                                                           |
 | `WEIGHT`          | `1.0`             | 节点默认并发权重（回退值），映射到 `node.concurrency.weight`，取值 `0.0` - `1.0` |
-| `ALERT_SECRET_KEY` | 空               | 告警通道配置加密密钥；未设置时从 `JWT_SECRET` 派生并记录警告       |
-| `JWT_SECRET`      | 内置默认值        | JWT 签名密钥，生产环境必须覆盖                                     |
+| `ADDAX_SECRET_KEY` | **无默认值（必填）** | 统一凭据落库加密主密钥（AES-256-GCM，至少 32 字符高熵随机值）；缺失、占位符或弱值时应用 fail-closed 拒绝启动 |
+| `ADDAX_SECRET_KEY_PREVIOUS` | 空      | 密钥轮换期旧主密钥；用于双密钥窗口期解密旧密文，执行 `rotate-secrets --apply` 后应清空 |
+| `ADDAX_SECRET_AUTO_MIGRATE` | `false` | 启动时是否自动迁移存量明文与旧密文；默认关闭，推荐通过离线 CLI `rotate-secrets --apply` 执行 |
+| `ALERT_SECRET_KEY` | 空               | **[已废弃]** 仅用于存量 `v1:` 告警通道密文只读解密迁移；新写入统一使用 `ADDAX_SECRET_KEY` |
+| `JWT_SECRET`      | 内置默认值        | JWT 签名密钥，生产环境必须覆盖；不再作为新写入告警通道的默认回退加密密钥 |
 
-`ALERT_SECRET_KEY` 用于加密告警通道中的 Webhook 地址、签名密钥、HMAC 密钥、SMTP 密码等敏感配置。生产环境
-应在创建告警通道之前设置；密钥变更后已保存的通道配置无法解密，需要重新填写。未设置时会从
-`JWT_SECRET` 派生，并在启动日志中给出警告。
+### 凭据落库加密密钥（`ADDAX_SECRET_KEY`）
+
+采集源密码（`etl_source.pass`）、目标端连接密码（`etl_target.connect_config.password`）与告警通道敏感配置（`alert_channel.config_ciphertext`）统一通过 `ADDAX_SECRET_KEY` 使用 AES-256-GCM 加密落库；作业模板仅存密码占位符，执行快照落库前自动递归脱敏。
+
+生成与配置方式：
+
+```bash
+export ADDAX_SECRET_KEY="$(openssl rand -base64 32)"
+```
+
+- **启动期 fail-closed**：缺失、留空、保留 `CHANGE_ME*` 占位符、长度不足 32 字符、弱值/低熵模式或 `ADDAX_SECRET_KEY_PREVIOUS` 与主密钥相同，均会导致服务拒绝启动并在日志给出配置指引（绝不回显密钥值）。
+- **独立保管与集群一致**：请将 `ADDAX_SECRET_KEY` 独立于数据库备份离线保管；多节点部署时，所有节点必须配置完全相同的 `ADDAX_SECRET_KEY`（否则「系统状态」页会报 HA 指纹漂移）。
+- **废弃说明**：`ALERT_SECRET_KEY` 与 `JWT_SECRET` 回退派生机制不再用于新增或更新写入，仅在读取历史 `v1:` 告警通道密文时保持只读兼容；完成 `rotate-secrets --apply` 后，所有告警通道均已重加密为 `enc:v2:`，可移除旧 `ALERT_SECRET_KEY`。
+- 完整升级与五步轮换流程见 [升级与迁移](05-upgrade.md#凭据落库加密与密钥轮换升级说明)。
 
 ### JWT 密钥
 

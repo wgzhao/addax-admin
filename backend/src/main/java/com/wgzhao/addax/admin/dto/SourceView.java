@@ -1,5 +1,6 @@
 package com.wgzhao.addax.admin.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.wgzhao.addax.admin.model.EtlSource;
 import lombok.Data;
 import org.springframework.beans.BeanUtils;
@@ -10,11 +11,9 @@ import java.time.LocalTime;
 /**
  * Response shape of {@code /sources}.
  *
- * <p>The URL is metadata: it identifies the endpoint and the operator manual requires credentials to
- * be entered in the separate account/password fields, never embedded in the URL. The account,
- * structured config, prerequisite and pre-script stay operational reads (ADR-0008/ADR-0020), so
- * only an account that can operate a source receives them. Returning a DTO instead of the entity
- * also keeps future entity columns from silently becoming part of the public API.</p>
+ * <p>Per ADR-0020 and ADR-0025, passwords and {@code PASS_SENTINEL} are never returned in any
+ * response. {@code hasStoredPassword} is exposed only to {@code admin} or users with {@code OPERATE}
+ * permission on this source, and omitted for all other roles.</p>
  */
 @Data
 public class SourceView
@@ -23,7 +22,8 @@ public class SourceView
     private String name;
     private String url;
     private String username;
-    private String pass;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean hasStoredPassword;
     private LocalTime startAt;
     private String calendar;
     private String prerequisite;
@@ -41,9 +41,11 @@ public class SourceView
     {
         SourceView view = new SourceView();
         BeanUtils.copyProperties(source, view);
-        // Never let the entity's real password survive the copy, even for operators.
-        view.setPass(operational ? EtlSource.PASS_SENTINEL : null);
-        if (!operational) {
+        if (operational) {
+            view.setHasStoredPassword(source.getPass() != null && !source.getPass().isEmpty());
+        }
+        else {
+            view.setHasStoredPassword(null);
             view.setUsername(null);
             view.setPrerequisite(null);
             view.setPreScript(null);

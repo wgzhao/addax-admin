@@ -3,6 +3,7 @@ package com.wgzhao.addax.admin.service.target;
 import tools.jackson.databind.ObjectMapper;
 import com.wgzhao.addax.admin.common.JdbcDriverRegistry;
 import com.wgzhao.addax.admin.model.EtlTarget;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -40,6 +41,7 @@ public class HdfsConnectionManager
 {
     private final ObjectMapper objectMapper;
     private final JdbcDriverRegistry driverRegistry;
+    private final CredentialCipherService credentialCipherService;
 
     /** Connections owned by the current refresh round, keyed by target id. Absent outside a round. */
     private final ThreadLocal<Map<Long, Connection>> roundConnections = new ThreadLocal<>();
@@ -129,7 +131,7 @@ public class HdfsConnectionManager
 
     private Connection openNew(EtlTarget target) throws SQLException
     {
-        HdfsTargetSettings settings = HdfsTargetSettings.from(target, objectMapper);
+        HdfsTargetSettings settings = HdfsTargetSettings.from(target, objectMapper, credentialCipherService);
         if (settings.url() == null || settings.url().isBlank())
         {
             throw new SQLException("目标端未配置 HiveServer2 JDBC 地址: " + target.getName());

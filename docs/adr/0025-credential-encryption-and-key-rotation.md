@@ -1,6 +1,6 @@
 # ADR-0025: 源/目标凭据落库加密与密钥轮换
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-12-17
 - 关联：ADR-0005（告警通道与 `AlertSecretCipher`）、ADR-0014（主机发行包）、ADR-0020（响应 DTO 与审计脱敏）、ADR-0022（编号迁移）、ADR-0024（执行快照）
 
@@ -293,7 +293,7 @@ fi
   | 操作 | 提交的密码值 | 后端语义 |
   |---|---|---|
   | **新增**（`POST /sources`、`POST /targets`） | `**UNCHANGED**`（sentinel） | 一律返回 `400 Bad Request`，提示「新建时必须填写密码」 |
-  | **新增**（`POST /sources`、`POST /targets`） | 空串 `""` 或 `null` | 对必填密码类型返回 `400` 提示「新建时必须填写密码」；对允许免密的类型（如免密 HiveServer2 等）按该类型规则表示确实使用空密码 |
+  | **新增**（`POST /sources`、`POST /targets`） | 缺省、`null` 或空串 `""` | **所有源/目标类型统一视为无密码（合法）**（支持 trust-auth PostgreSQL、免密 Doris/Hive/Mongo/ES 及本地开发环境），落库后 `hasStoredPassword = false`；注：MongoDB / Elasticsearch 源既有的引擎认证配对约束（`MongoConnectConfig.validate` / `EsConnectConfig.validate` 及前端 `AddSource.vue` 同口径前置校验：「用户名与密码必须同时填写或同时留空」）不受影响 |
   | **新增**（`POST /sources`、`POST /targets`） | 非空新密码 | 加密为 `enc:v2:<activeKeyFp>:...` 落库 |
   | **更新**（`PUT /sources/{id}`、`PUT /targets/{id}`） | 缺省、`null`、空串 `""` 或 `**UNCHANGED**` | 若受管连接字段未变更（或库中原 `hasStoredPassword = false`），一律按**保留原库值**处理（本表单不支持把已有密码改为空，也不因空串误清空）；若库中原 `hasStoredPassword = true` 且任一受管连接字段变更，直接返回 `400`（见 §8.2） |
   | **更新**（`PUT /sources/{id}`、`PUT /targets/{id}`） | 非空新密码 | 重新加密为 `enc:v2:<activeKeyFp>:...` 落库；与解密后的现存明文比对计算语义级 `passwordChanged` / `connectionChanged`（避免 AES-GCM 随机 IV 导致误判） |
@@ -328,7 +328,7 @@ fi
   3. **编辑且已输入新密码**：直接使用新密码测试、不读库内密码，测试成功提示「使用当前输入的新密码测试成功，保存后生效」；
   4. **编辑、任一受管连接字段已变更且密码留空（`hasStoredPassword = true`）**：前端直接禁用测试/健康检查与保存按钮并提示，后端同步拦截返回 `400`。
 - **前端 `AddSource.vue` 与 `target.vue` 统一密码栏交互契约**（修复 `AddSource.vue` 将 `**UNCHANGED**` 绑进输入框且点眼睛可见的缺陷，`target.vue` 对齐同口径）：
-  1. **初始空值与精准文案**：打开编辑表单时密码输入框初始为空串 `""`；根据 `hasStoredPassword` 渲染 placeholder：`true` 显示「已保存密码，留空表示不修改」，`false` 显示「未设置密码，留空则无需填写」；下方固定 hint 为「出于安全考虑不回显已保存密码」。
+  1. **初始空值与精准文案**：打开编辑表单时密码输入框初始为空串 `""`；根据 `hasStoredPassword` 渲染 placeholder：`true` 显示「已保存密码，留空表示不修改」，`false` 显示「未设置密码，留空则无需填写」；新建表单统一显示「请输入密码（无密码可留空）」；下方固定 hint 为「出于安全考虑不回显已保存密码」。MongoDB / Elasticsearch 源表单保持与后端同口径的认证配对前置校验（「用户名与密码必须同时填写或同时留空」，编辑态未触发改址重输且 `hasStoredPassword = true` 时视为已有密码）。
   2. **眼睛 icon**：输入框为空时隐藏或禁用；仅用户输入新密码后可切换显示，且**只显示本次新输入内容**；保存、取消或重新打开表单时复位为隐藏。
   3. **修改、清空与撤销**：输入非空新密码视为修改，同时提供「撤销修改」按钮；清空输入框（含删掉刚输入的新密码或点击「撤销修改」）回到“未修改、保留原密码”状态，绝不清空库中密码。
   4. **实时防呆与精确解除条件**：编辑表单记录初始受管连接字段；当 `hasStoredPassword = true`、任一受管连接字段变更且密码框为空时，立即在密码框下方显示「地址或账号已变更，请重新输入密码后才能保存或测试」，并**同时置灰禁用保存与测试/健康检查按钮**；**解除条件定死为“密码框输入了非空新值”**（严禁仅因“获得焦点”就解除禁用与提示）；若用户输入后又清空，立即恢复提示与置灰禁用。
@@ -407,7 +407,7 @@ R1 实现 PR 必须同步更新以下中英文安装、升级与运维文档，�
 | 加解密与信封格式 | `enc:v2:<keyFp>` 加解密往返；每次加密生成新随机 IV；修改 `<keyFp>`（AAD 校验失败）或密文任意字节触发 `CIPHERTEXT_CORRUPTED`；未知 `enc:v9:...` fail-closed；空串/`null` 原样透传；历史明文兼容读；历史 `v1:` 告警通道兼容读（`ALERT_SECRET_KEY` 及显式 `JWT_SECRET` 回退告警） |
 | 启动期 Fail-Closed | 缺失 `ADDAX_SECRET_KEY`、占位符、长度 `< 32`、全相同/重复模式/低熵弱值、`PREVIOUS == ACTIVE` 均拒绝启动且日志给出环境变量名、生成命令与文档路径，绝不打印密钥值 |
 | 单一解密入口覆盖 | RDBMS/Mongo/ES 采集源测试连接、列库表、建作业；`RdbmsTargetAdapter` MySQL 源元信息直连；RDBMS/Doris/HDFS 目标测试连接、健康检查（含 HDFS 冒烟探针）、DDL、`MAX` 位点、建作业；`AlertChannelService` CRUD 与测试发送 |
-| 接口脱敏、密码栏 UX 与测试连接防线 | `GET /sources`、`GET /sources/{id}`、`GET /targets`、`GET /targets/{id}` 及 `POST/PUT` 响应均不返回密码字段或 `**UNCHANGED**`，仅返回只读布尔 `hasStoredPassword`；`AddSource.vue` 与 `target.vue` 密码框初始为空、按 `hasStoredPassword` 显示精准 placeholder 与固定 hint，空值时眼睛隐藏/禁用、输入新密码后可切换显示且提供「撤销修改」、保存/取消/重开复位隐藏，任何页面不出现 `**UNCHANGED**` 或 `enc:` 密文；`PUT` 留空/缺省/sentinel 保留原密码且不清空库中密码，`POST` 提交 sentinel 返回 `400` 提示「新建时必须填写密码」；测试连接 4 种状态全部通过（未修改留空用已保存密码并提示、输入新密用新密码并提示保存后生效、清空/撤销回到已保存密码、受管连接字段变更且原 `hasStoredPassword = true` 时留空在前端置灰禁用保存与测试/健康检查按钮且仅输入非空新值才解除，后端 `PUT /sources/{id}`、`PUT /targets/{id}`、`POST /sources/test-connect`、`POST /targets/test-connect`、`POST /targets/health-check`、`/health-check/plan`、`/health-check/items/{key}` 全部拦截返回 `400`，全角色无例外，原免密记录改址与非表单后台/ID 测试不误报）；`SourceController` 与 `TargetController` 语义级 `passwordChanged` 准确且审计快照无明文 |
+| 接口脱敏、密码栏 UX 与测试连接防线 | `GET /sources`、`GET /sources/{id}`、`GET /targets`、`GET /targets/{id}` 及 `POST/PUT` 响应均不返回密码字段或 `**UNCHANGED**`，仅返回按 ADR-0020 角色裁剪的只读布尔 `hasStoredPassword`；`AddSource.vue` 与 `target.vue` 密码框初始为空、新建显示「请输入密码（无密码可留空）」、编辑按 `hasStoredPassword` 显示精准 placeholder 与固定 hint，空值时眼睛隐藏/禁用、输入新密码后可切换显示且提供「撤销修改」、保存/取消/重开复位隐藏，任何页面不出现 `**UNCHANGED**` 或 `enc:` 密文；所有源/目标类型新建提交缺省/`null`/空串均合法且 `hasStoredPassword = false`（保留 Mongo/ES 既有的「用户名与密码必须同时填写或同时留空」前后端同口径配对校验），新建提交 sentinel 返回 `400` 提示「新建时必须填写密码」；`PUT` 留空/缺省/sentinel 保留原密码且不清空库中密码；测试连接 4 种状态全部通过（未修改留空用已保存密码并提示、输入新密用新密码并提示保存后生效、清空/撤销回到已保存密码、受管连接字段变更且原 `hasStoredPassword = true` 时留空在前端置灰禁用保存与测试/健康检查按钮且仅输入非空新值才解除，后端 `PUT /sources/{id}`、`PUT /targets/{id}`、`POST /sources/test-connect`、`POST /targets/test-connect`、`POST /targets/health-check`、`/health-check/plan`、`/health-check/items/{key}` 全部拦截返回 `400`，全角色无例外，原免密记录改址与非表单后台/ID 测试不误报）；`SourceController` 与 `TargetController` 语义级 `passwordChanged` 准确且审计快照无明文 |
 | 作业模板、快照与临时文件 | `reader_plugin_config`/`writer_plugin_config` 含敏感键时保存返回 `400`（含具体键路径如 `writer_plugin_config.password`）且原库记录保持原状，前端前置校验高亮提示；历史遗留敏感键在内存中与源/目标有效密码做常量时间完整字符串精确相等比对（不 trim、不忽略大小写、零副作用），一致时忽略并输出脱敏 `WARN`，不一致时拒绝渲染且绝不调用 `saveJob()`，将键路径与修复步骤透出到表详情与执行记录界面（不影响其他表）；`resolveJobContent()` 校验缓存非空、凭据槽位均为预期占位符且无违规敏感键，不满足时绝不复用旧缓存并输出明确重建提示；`GET /tables/{tableId}/addax-job` 返回 `{kind, job}` 结构化响应，`AddaxJob.vue` 严格区分模板（仅含占位符）与执行快照（仅含 `[REDACTED]`）且不混展示，面板顶部展示固定提示、复制内容不含凭据；确认无任何含凭据的可执行作业导出按钮或接口；含 `${...}` / `"` / `\` 的特殊密码经 JSON AST 注入后 JSON 仍合法；`EtlExecutionPipeline` 与 HDFS 冒烟临时文件权限均为 `0600`、不写 `${enc:...}` 并在 `finally` 立即删除；`etl_execution.job_snapshot` 递归脱敏覆盖任意嵌套敏感键；`job_digest` 与 `config_snapshot.execution.jobDigest` 严格一致且来自同一份 `redactedJobJson` |
 | 单条故障隔离 | 人为损坏单条 `etl_source` 或 `etl_target` 密文：应用正常启动，其他源/表/目标照常运行，仅该条报错并返回资源类型+ID+对象名称+密文指纹+处理指引，不泄露密文/密钥/明文 |
 | 离线 CLI 与幂等轮换 | `rotate-secrets` 默认 `--dry-run` 零写库（并统计残留非占位符 `etl_job` 条数）；`--apply` 迁移明文+`v1:`+旧 `keyFp` 全部转为当前 `keyFp` 并清理残留非占位符 `etl_job` 行；二次执行全量跳过（幂等）；`--scrub-job-snapshots` 默认不执行、`--dry-run` 报待清理条数、`--apply` 幂等脱敏历史快照并同步基于 `redactedJobJson` 重算更新 `job_digest`（及 `config_snapshot.execution.jobDigest`），`--help` 与 `--apply` 输出含不可逆提示与旧备份销毁提醒；单条损坏 JSON/密文回滚保持原状并返回退出码 `1`、其余成功记录保留；修复后重跑退出码 `0`；`--json` 结构合法；错误参数退出码 `2`；缺失密钥/DB 不可达退出码 `3`；`audit_event` 记录脱敏审计 |

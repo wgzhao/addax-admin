@@ -2,6 +2,7 @@ package com.wgzhao.addax.admin.service;
 
 import com.wgzhao.addax.admin.model.EtlExecution;
 import com.wgzhao.addax.admin.repository.EtlExecutionRepo;
+import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.jpa.repository.Query;
@@ -31,10 +32,12 @@ class EtlExecutionServiceTest
     void setUp()
     {
         executionRepo = mock(EtlExecutionRepo.class);
+        ObjectMapper objectMapper = new ObjectMapper();
         service = new EtlExecutionService(
             executionRepo,
             mock(ColumnMappingService.class),
-            new ObjectMapper()
+            objectMapper,
+            new JobCredentialInjector(objectMapper)
         );
     }
 

@@ -4,14 +4,15 @@
       <div class="panel-head">
         <div>
           <div class="panel-title-row">
-            <div class="panel-title">最近执行任务</div>
+            <div class="panel-title">{{ panelTitle }}</div>
+            <v-chip size="small" variant="tonal" :color="kindChipColor">
+              {{ kindChipLabel }}
+            </v-chip>
             <v-chip size="small" variant="tonal" color="primary">JSON</v-chip>
             <v-chip size="small" variant="outlined" color="grey">只读</v-chip>
             <v-chip v-if="isRetired" size="small" variant="outlined" color="grey">已退役</v-chip>
           </div>
-          <div class="panel-subtitle">
-            展示最近一次采集实际使用的 Addax JSON；该表尚未执行过时，退回展示当前任务模板。
-          </div>
+          <div class="panel-subtitle">{{ panelSubtitle }}</div>
         </div>
         <div class="panel-actions">
           <v-btn
@@ -26,16 +27,22 @@
         </div>
       </div>
 
+      <v-alert type="info" variant="tonal" density="compact" icon="mdi-shield-lock-outline">
+        密码不会出现在任何页面、复制内容和执行快照中；如需手工执行，请复制任务配置，把占位符替换为实际密码后使用
+      </v-alert>
+
       <div v-if="loading" class="panel-state">
         <v-progress-circular indeterminate color="primary" size="42" width="4" />
         <div class="panel-state__title">正在加载作业配置</div>
-        <div class="panel-state__desc">系统正在读取该采集表最近一次执行使用的 Addax JSON。</div>
+        <div class="panel-state__desc">
+          系统正在读取执行快照或按需生成仅含占位符的采集任务模板。
+        </div>
       </div>
 
       <div v-else-if="error" class="panel-state panel-state--error">
         <v-icon size="44" color="error">mdi-alert-circle-outline</v-icon>
         <div class="panel-state__title">配置加载失败</div>
-        <v-alert type="error" variant="tonal" class="mt-3">
+        <v-alert type="error" variant="tonal" class="mt-3 text-left">
           {{ error }}
         </v-alert>
       </div>
@@ -70,12 +77,41 @@
   // cast: unplugin-vue-router does not type custom route-block path params
   const tid = Number((route.params as Record<string, string>).tid);
 
+  const jobKind = ref<'snapshot' | 'template' | null>(null);
   const jobContent = ref<unknown>('');
   const loading = ref(false);
   const error = ref('');
   const isRetired = computed(() => Boolean(props.retiredAt));
 
   const displayText = computed(() => toJsonText(jobContent.value));
+
+  const panelTitle = computed(() => {
+    if (jobKind.value === 'snapshot') return '最近执行快照（不可直接执行）';
+    if (jobKind.value === 'template') return '采集任务配置（模板）';
+    return '采集任务配置';
+  });
+
+  const kindChipLabel = computed(() => {
+    if (jobKind.value === 'snapshot') return '执行快照 · 已脱敏';
+    if (jobKind.value === 'template') return '任务模板 · 含占位符';
+    return '待加载';
+  });
+
+  const kindChipColor = computed(() => {
+    if (jobKind.value === 'snapshot') return 'secondary';
+    if (jobKind.value === 'template') return 'info';
+    return 'default';
+  });
+
+  const panelSubtitle = computed(() => {
+    if (jobKind.value === 'snapshot') {
+      return '最近一次执行的不可变脱敏快照，所有敏感键均已替换为 [REDACTED]，不可直接执行，仅供排障与审计。';
+    }
+    if (jobKind.value === 'template') {
+      return '当前展示按需生成的采集任务模板（该表暂无执行快照）；密码位置保留 ${__ADDAX_SOURCE_PASSWORD__} / ${__ADDAX_TARGET_PASSWORD__} 占位符，手工执行前请替换为实际密码。';
+    }
+    return '展示最近一次执行快照或仅含占位符的采集任务配置模板。';
+  });
 
   async function copyToClipboard() {
     try {
@@ -92,7 +128,13 @@
     error.value = '';
     try {
       const res = await tableService.fetchAddaxJob(tid);
-      jobContent.value = res;
+      if (res && typeof res === 'object' && 'kind' in res && 'job' in res) {
+        jobKind.value = res.kind;
+        jobContent.value = res.job;
+      } else {
+        jobKind.value = null;
+        jobContent.value = res;
+      }
       if (!jobContent.value) {
         error.value = '获取到的配置内容为空';
       }
@@ -139,7 +181,7 @@
 
   .panel-subtitle {
     margin-top: 6px;
-    max-width: 680px;
+    max-width: 720px;
     color: rgba(var(--v-theme-on-surface), 0.68);
     line-height: 1.6;
   }

@@ -30,11 +30,20 @@ final class TableSpecifications
     {
     }
 
-    static Specification<VwEtlTableWithSource> byCriteria(TableListCriteria criteria, Collection<Integer> allowedSourceIds)
+    static Specification<VwEtlTableWithSource> byCriteria(
+        TableListCriteria criteria, Collection<Integer> allowedSourceIds, Collection<Long> restrictTableIds)
     {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             addAllowedSources(predicates, root, cb, allowedSourceIds);
+            if (restrictTableIds != null) {
+                if (restrictTableIds.isEmpty()) {
+                    predicates.add(cb.disjunction());
+                }
+                else {
+                    predicates.add(root.get("id").in(restrictTableIds));
+                }
+            }
             addScope(predicates, root, cb, criteria.scope());
             addIn(predicates, root, cb, "status", criteria.statuses());
             addIn(predicates, root, cb, "sid", criteria.sourceIds());

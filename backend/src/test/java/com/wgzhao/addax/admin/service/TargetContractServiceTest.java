@@ -8,6 +8,8 @@ import com.wgzhao.addax.admin.model.EtlColumn;
 import com.wgzhao.addax.admin.model.EtlSource;
 import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlSourceRepo;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
+import com.wgzhao.addax.admin.security.SecretCipher;
 import com.wgzhao.addax.admin.service.source.SchemaMode;
 import com.wgzhao.addax.admin.service.source.SourceAdapter;
 import com.wgzhao.addax.admin.service.source.SourceAdapterRegistry;
@@ -109,8 +111,11 @@ class TargetContractServiceTest
         when(targetAdapter.getType()).thenReturn("HDFS");
         when(targetAdapter.inspectTable(any(VwEtlTableWithSource.class))).thenReturn(target);
 
+        CredentialCipherService credentialCipherService = new CredentialCipherService(
+            SecretCipher.fromRawKeys("t9K4mQ8xR2vN7pL5wZ1jH6cF3bY0sD9eA4uG8nP2qX5mW7kT", null, null, null),
+            JsonMapper.builder().build());
         CollectionSchemaPreviewService previewService =
-            new CollectionSchemaPreviewService(sourceRepo, targetRegistry, sourceRegistry);
+            new CollectionSchemaPreviewService(sourceRepo, targetRegistry, sourceRegistry, credentialCipherService);
         TargetContractService contractService =
             new TargetContractService(targetRegistry, mock(ColumnMappingService.class));
 

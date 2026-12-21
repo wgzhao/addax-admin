@@ -111,7 +111,7 @@ Addax Admin 是 Addax 离线 ETL 引擎的企业级管理与运维控制台，�
 
 ### 企业级能力
 
-- **告警中心**：企业微信、钉钉、飞书、Webhook 与邮件（SMTP）通道在界面维护，支持测试发送、规则路由、投递重试、静默窗口和通道配置加密。
+- **告警中心**：企业微信、钉钉、飞书、Webhook 与邮件（SMTP）通道在界面维护，支持测试发送、规则路由、投递重试、静默窗口；源端、目标端与告警通道凭据统一采用 AES-256-GCM（`ADDAX_SECRET_KEY`）加密落库，支持无损双密钥轮换与执行快照自动脱敏。
 - **源级授权**：admin / user / guest 三角色，普通用户按采集源授予「可操作」权限；角色或密码变更立即使旧令牌失效。
 - **安全审计**：登录、配置变更、权限拒绝均有审计记录，可导出 CSV。
 - **可扩展**：JWT + Spring Security、Spring Data JPA、前端模块化设计，并提供客户白标配置（产品名、Logo、支持与文档链接）。
@@ -150,12 +150,15 @@ Addax Admin 只负责管理与调度，不执行实际采集，三种部署模�
 ```bash
 # 1. 创建部署目录并下载部署文件
 mkdir addax-admin && cd addax-admin
-RELEASE_TAG=v4.10.2  # 替换为最新 Release 标签
+RELEASE_TAG=v4.11.0  # 替换为最新 Release 标签
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/docker-compose.yml"
 wget "https://raw.githubusercontent.com/wgzhao/addax-admin/${RELEASE_TAG}/.env.example"
 cp .env.example .env
 
-# 2. 拉取镜像并启动
+# 2. 生成凭据加密主密钥（必填，至少 32 字符；多节点需保持一致并独立于数据库备份妥善保管）
+sed -i.bak "s|^ADDAX_SECRET_KEY=.*|ADDAX_SECRET_KEY=$(openssl rand -base64 32)|" .env && rm -f .env.bak
+
+# 3. 拉取镜像并启动
 export VERSION="${RELEASE_TAG#v}"
 docker compose -f docker-compose.yml pull
 docker compose -f docker-compose.yml up -d

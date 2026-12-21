@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 import com.wgzhao.addax.admin.exception.ApiException;
 import com.wgzhao.addax.admin.model.EtlTarget;
+import com.wgzhao.addax.admin.security.CredentialCipherService;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,7 +36,8 @@ public record DorisTargetSettings(
 
     private static final String MYSQL_URL_PREFIX = "jdbc:mysql://";
 
-    public static DorisTargetSettings from(EtlTarget target, ObjectMapper objectMapper)
+    public static DorisTargetSettings from(
+        EtlTarget target, ObjectMapper objectMapper, CredentialCipherService credentialCipherService)
     {
         if (target == null)
         {
@@ -51,10 +53,14 @@ public record DorisTargetSettings(
         {
             throw new ApiException(400, "Doris 目标端的 loadProps 必须是 JSON 对象: " + target.getName());
         }
+        String rawPassword = text(root, "password");
+        String password = credentialCipherService == null
+            ? rawPassword
+            : credentialCipherService.decryptTargetPassword(target, rawPassword);
         return new DorisTargetSettings(
             text(root, "url"),
             text(root, "username"),
-            text(root, "password"),
+            password,
             readLoadUrl(target, root.get("loadUrl")),
             positiveLong(target, root.get("batchSize"), DEFAULT_BATCH_SIZE, "batchSize"),
             positiveLong(target, root.get("flushInterval"), DEFAULT_FLUSH_INTERVAL, "flushInterval"),

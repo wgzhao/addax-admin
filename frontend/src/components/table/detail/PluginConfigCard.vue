@@ -7,6 +7,18 @@
         </div>
       </div>
 
+      <v-alert
+        v-if="allViolations.length > 0"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="mb-3"
+      >
+        检测到禁止填写的敏感凭据键：
+        <strong>{{ allViolations.join(', ') }}</strong>
+        。密码等敏感凭据只能填在采集源或目标端配置中，请移除后再保存。
+      </v-alert>
+
       <v-row density="comfortable">
         <v-col cols="12">
           <div class="field-block">
@@ -16,7 +28,8 @@
               variant="outlined"
               density="comfortable"
               placeholder='例如: {"fetchSize": 50000}'
-              :rules="[jsonObjectOrEmpty]"
+              :rules="[jsonObjectOrEmpty, readerSensitiveRule]"
+              :error="readerViolations.length > 0"
               rows="5"
               auto-grow
               hide-details="auto"
@@ -33,7 +46,8 @@
               variant="outlined"
               density="comfortable"
               placeholder='例如: {"writeMode": "append"}'
-              :rules="[jsonObjectOrEmpty]"
+              :rules="[jsonObjectOrEmpty, writerSensitiveRule]"
+              :error="writerViolations.length > 0"
               rows="5"
               auto-grow
               hide-details="auto"
@@ -47,10 +61,26 @@
 </template>
 
 <script setup lang="ts">
-  import { jsonObjectOrEmpty } from '@/utils/json-plugin';
+  import { computed } from 'vue';
+  import {
+    findSensitivePluginKeyPathsFromText,
+    jsonObjectOrEmpty,
+    noSensitivePluginKeysRule,
+  } from '@/utils/json-plugin';
 
   const readerPluginConfigText = defineModel<string>('readerPluginConfigText', { required: true });
   const writerPluginConfigText = defineModel<string>('writerPluginConfigText', { required: true });
+
+  const readerSensitiveRule = noSensitivePluginKeysRule('reader_plugin_config');
+  const writerSensitiveRule = noSensitivePluginKeysRule('writer_plugin_config');
+
+  const readerViolations = computed(() =>
+    findSensitivePluginKeyPathsFromText(readerPluginConfigText.value, 'reader_plugin_config')
+  );
+  const writerViolations = computed(() =>
+    findSensitivePluginKeyPathsFromText(writerPluginConfigText.value, 'writer_plugin_config')
+  );
+  const allViolations = computed(() => [...readerViolations.value, ...writerViolations.value]);
 </script>
 
 <style lang="scss" scoped>
