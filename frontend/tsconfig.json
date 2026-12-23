@@ -4,7 +4,6 @@
     "useDefineForClassFields": true,
     "jsx": "preserve",
     "lib": ["DOM", "ES2024", "DOM.Iterable"],
-    "baseUrl": "./",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
@@ -13,7 +12,7 @@
     "isolatedModules": true,
     "noImplicitAny": false,
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     },
     "allowJs": false,
     "noEmit": true,

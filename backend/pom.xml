@@ -26,7 +26,7 @@
       <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-dependencies</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.1</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -61,7 +61,7 @@
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
-      <version>42.7.12</version>
+      <version>42.7.15</version>
     </dependency>
 
     <!-- Source metadata and connection tests for MongoDB. Addax has its own copy for the data
@@ -123,7 +123,7 @@
     <dependency>
       <groupId>org.springdoc</groupId>
       <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-      <version>3.2.0</version>
+      <version>3.3.0</version>
     </dependency>
 
     <!-- Redis support for centralized config and pub/sub -->
@@ -153,7 +153,7 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.6.1</version>
+        <version>3.7.0</version>
         <configuration>
           <!-- Test-only key injected into surefire JVM; never packaged into production JARs. -->
           <environmentVariables>
@@ -164,7 +164,7 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.1</version>
         <configuration>
           <mainClass>com.wgzhao.addax.admin.AdminApplication</mainClass>
         </configuration>
