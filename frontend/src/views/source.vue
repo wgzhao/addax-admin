@@ -131,7 +131,7 @@
     width="min(640px, 100vw)"
     class="source-editor-drawer"
     scrim="rgba(2, 6, 23, 0.48)"
-    :persistent="isSourceDirty"
+    :persistent="true"
   >
     <AddDataSource
       ref="addSourceRef"
@@ -186,7 +186,6 @@
   const isShow = ref(false);
   const addSourceRef = useTemplateRef<{ isDirty?: () => boolean }>('addSourceRef');
   const discardOpen = ref(false);
-  const isSourceDirty = computed(() => addSourceRef.value?.isDirty?.() ?? false);
   const deleteDialog = ref(false);
   const loading = ref(true);
   const itemIdToDelete = ref<number | null>(null);
