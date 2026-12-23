@@ -120,10 +120,14 @@
     </AppDataTable>
   </div>
 
+  <!-- Why: this drawer is a form editor, not a navigation menu; Vuetify's default
+       route watcher closes temporary drawers on any route change, which breaks
+       ?action=create immediately when router.replace strips the query param. -->
   <v-navigation-drawer
     v-model="isShow"
     location="right"
     temporary
+    disable-route-watcher
     width="min(640px, 100vw)"
     class="source-editor-drawer"
     scrim="rgba(2, 6, 23, 0.48)"
