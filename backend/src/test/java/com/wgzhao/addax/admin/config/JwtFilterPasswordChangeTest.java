@@ -3,7 +3,6 @@ package com.wgzhao.addax.admin.config;
 import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.service.JwtService;
 import com.wgzhao.addax.admin.service.UserAuthStateService;
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -205,9 +204,7 @@ class JwtFilterPasswordChangeTest
 
     private void stubValidToken(String username, int authVersion)
     {
-        Claims claims = mock(Claims.class);
-        when(claims.getSubject()).thenReturn(username);
-        when(claims.getId()).thenReturn("jwt-id-1");
+        JwtService.TokenClaims claims = JwtService.TokenClaims.of(username, "jwt-id-1", authVersion);
         when(jwtService.resolveToken(any())).thenReturn("valid-token");
         when(jwtService.parseTokenClaims("valid-token")).thenReturn(claims);
         when(jwtService.authVersion(claims)).thenReturn(authVersion);
