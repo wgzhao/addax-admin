@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.12.1
+
+### Security
+
+- 修复 JWT 未受限 JWE 解压内存耗尽高危漏洞（CVE-2026-142242，#124 / #225）：移除 `io.jsonwebtoken:jjwt-impl` 与 `jjwt-jackson`，迁移至 `com.nimbusds:nimbus-jose-jwt` 10.11.1；重构 `JwtService` 为严格 JWS-only HMAC-SHA 校验（限制 16 KB 最大令牌长度、拒绝 5 段式 JWE、`alg=none`、算法不匹配及 `zip` 压缩头、先验签再解析载荷），保持与已签发 `HS256`/`HS384`/`HS512` 旧令牌完全向后兼容，并移除间接引入的 Jackson 2 依赖。
+
+### Fixed
+
+- 修复采集源/目标端快捷创建抽屉在路由监听触发时被意外关闭的问题，并将采集源编辑抽屉设为始终 `persistent` 防止误触遮罩丢失编辑内容（#224）。
+
+### Changed
+
+- 升级后端依赖与构建插件（#223）：Spring Boot 升级至 4.2.1、`springdoc-openapi` 升级至 3.3.0、PostgreSQL JDBC 驱动升级至 42.7.15、`maven-surefire-plugin` 升级至 3.7.0。
+- 升级前端运行时与工具链依赖（#223）：Vue 3.5.48、Vuetify 4.4.2、Vue Router 5.7.6、Vite 8.4.5、Vitest 5.1.2、TypeScript 6.0.3 等，并移除 `frontend/tsconfig.json` 中已废弃的 `baseUrl`。
+
 ## 4.12.0
 
 ### Added
