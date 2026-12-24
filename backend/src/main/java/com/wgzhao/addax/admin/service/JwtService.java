@@ -1,24 +1,25 @@
 package com.wgzhao.addax.admin.service;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.SignatureException;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSSigner;
+import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import javax.crypto.SecretKey;
-
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -34,24 +35,115 @@ import java.util.function.Function;
 @Component
 public class JwtService
 {
-    private final SecretKey key;
+    /**
+     * Rejects abnormally large bearer tokens before parsing to prevent CPU/memory DoS.
+     */
+    static final int MAX_TOKEN_LENGTH = 16 * 1024;
+
+    private static final long DEFAULT_EXPIRATION_MS = 691_200_000L;
+
+    private final JWSAlgorithm algorithm;
 
     /**
-     * Parsers are immutable and thread-safe in jjwt; building one per request costs an HMAC key
-     * validation and allocation on the hottest path in the app.
+     * MACSigner and MACVerifier are immutable and thread-safe in nimbus-jose-jwt; reusing them
+     * avoids per-request key validation on the hottest authentication path.
      */
-    private final JwtParser parser;
+    private final JWSSigner signer;
+    private final JWSVerifier verifier;
 
     /**
      * 令牌过期时间（毫秒）
      */
-    @Value("${jwt.expiration}")
-    private int accessTokenExpiration;
+    private final long accessTokenExpiration;
 
-    public JwtService(@Value("${jwt.secret}") String secret) {
+    @Autowired
+    public JwtService(
+        @Value("${jwt.secret}") String secret,
+        @Value("${jwt.expiration}") long accessTokenExpiration
+    )
+    {
+        if (secret == null || secret.isEmpty()) {
+            throw new IllegalArgumentException("JWT secret must not be empty");
+        }
         // secret is a raw ASCII string; derive key bytes via UTF-8 encoding
-        this.key = Keys.hmacShaKeyFor(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        this.parser = Jwts.parser().verifyWith(key).build();
+        byte[] secretBytes = secret.getBytes(StandardCharsets.UTF_8);
+        this.algorithm = selectHmacAlgorithm(secretBytes);
+        try {
+            this.signer = new MACSigner(secretBytes);
+            this.verifier = new MACVerifier(secretBytes);
+        }
+        catch (JOSEException ex) {
+            throw new IllegalArgumentException("Failed to initialize JWT HMAC key", ex);
+        }
+        this.accessTokenExpiration = accessTokenExpiration;
+    }
+
+    public JwtService(String secret)
+    {
+        this(secret, DEFAULT_EXPIRATION_MS);
+    }
+
+    /**
+     * Matches the key-length to HMAC-SHA mapping previously used by jjwt's Keys.hmacShaKeyFor
+     * so existing tokens issued before migrating to nimbus-jose-jwt remain valid.
+     */
+    private static JWSAlgorithm selectHmacAlgorithm(byte[] secretBytes)
+    {
+        int bitLength = secretBytes.length * 8;
+        if (bitLength < 256) {
+            throw new IllegalArgumentException(
+                "JWT secret is too short (" + bitLength + " bits); at least 256 bits (32 bytes) are required"
+            );
+        }
+        if (bitLength < 384) {
+            return JWSAlgorithm.HS256;
+        }
+        if (bitLength < 512) {
+            return JWSAlgorithm.HS384;
+        }
+        return JWSAlgorithm.HS512;
+    }
+
+    /**
+     * Immutable parsed JWT claims decoupled from the underlying JOSE library.
+     */
+    public record TokenClaims(
+        String subject,
+        String id,
+        Date issuedAt,
+        Date expiration,
+        List<String> authorities,
+        int authVersion,
+        Map<String, Object> rawClaims
+    )
+    {
+        public static TokenClaims of(String subject, String id, int authVersion)
+        {
+            return new TokenClaims(subject, id, null, null, List.of(), authVersion, Map.of());
+        }
+    }
+
+    public static class JwtValidationException
+        extends RuntimeException
+    {
+        public JwtValidationException(String message)
+        {
+            super(message);
+        }
+
+        public JwtValidationException(String message, Throwable cause)
+        {
+            super(message, cause);
+        }
+    }
+
+    public static class JwtExpiredException
+        extends JwtValidationException
+    {
+        public JwtExpiredException(String message)
+        {
+            super(message);
+        }
     }
 
     /**
@@ -62,9 +154,9 @@ public class JwtService
      * @param <T> 返回类型
      * @return 声明值
      */
-    public <T> T extractClaim(String token, Function<Claims, T> claimsResolver)
+    public <T> T extractClaim(String token, Function<TokenClaims, T> claimsResolver)
     {
-        final Claims claims = extractAllClaims(token);
+        final TokenClaims claims = extractAllClaims(token);
         if (claims == null) {
             return null;
         }
@@ -123,15 +215,28 @@ public class JwtService
     {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + accessTokenExpiration);
-        // 构建JWT令牌
-        return Jwts.builder()
-            .claims(claims)
-            .id(UUID.randomUUID().toString())
+
+        JWTClaimsSet.Builder claimsBuilder = new JWTClaimsSet.Builder();
+        if (claims != null) {
+            for (Map.Entry<String, Object> entry : claims.entrySet()) {
+                claimsBuilder.claim(entry.getKey(), entry.getValue());
+            }
+        }
+        JWTClaimsSet claimsSet = claimsBuilder
+            .jwtID(UUID.randomUUID().toString())
             .subject(username)
-            .issuedAt(new Date())
-            .expiration(expiryDate)
-            .signWith(key)
-            .compact();
+            .issueTime(now)
+            .expirationTime(expiryDate)
+            .build();
+
+        SignedJWT signedJwt = new SignedJWT(new JWSHeader(algorithm), claimsSet);
+        try {
+            signedJwt.sign(signer);
+        }
+        catch (JOSEException ex) {
+            throw new IllegalStateException("Failed to sign JWT token", ex);
+        }
+        return signedJwt.serialize();
     }
 
     /**
@@ -142,8 +247,7 @@ public class JwtService
      */
     public String resolveToken(HttpServletRequest request)
     {
-        String bearerToken;
-        bearerToken = request.getHeader("Authorization");
+        String bearerToken = request.getHeader("Authorization");
         if (!StringUtils.hasText(bearerToken)) {
             bearerToken = request.getHeader("authorization");
         }
@@ -161,7 +265,7 @@ public class JwtService
      */
     public String extractUsername(String token)
     {
-        return extractClaim(token, Claims::getSubject);
+        return extractClaim(token, TokenClaims::subject);
     }
 
     /**
@@ -172,23 +276,11 @@ public class JwtService
      */
     public List<String> extractAuthorities(String token)
     {
-        Claims claims = extractClaim(token, Function.identity());
+        TokenClaims claims = extractAllClaims(token);
         if (claims == null) {
             return List.of();
         }
-
-        Object raw = claims.get("authorities");
-        if (!(raw instanceof List<?> list)) {
-            return List.of();
-        }
-
-        List<String> result = new ArrayList<>();
-        for (Object item : list) {
-            if (item != null) {
-                result.add(String.valueOf(item));
-            }
-        }
-        return result;
+        return claims.authorities();
     }
 
     /**
@@ -201,12 +293,125 @@ public class JwtService
      * @param claims 已解析的声明
      * @return 账号版本，缺失或非法时为 0
      */
-    public int authVersion(Claims claims)
+    public int authVersion(TokenClaims claims)
     {
         if (claims == null) {
             return 0;
         }
-        Object raw = claims.get("authVersion");
+        return claims.authVersion();
+    }
+
+    /**
+     * 判断令牌是否已过期
+     *
+     * @param token JWT令牌
+     * @return 是否过期
+     */
+    public boolean isTokenExpired(String token)
+    {
+        try {
+            TokenClaims claims = parseTokenClaims(token);
+            return claims.expiration() != null && !claims.expiration().after(new Date());
+        }
+        catch (JwtExpiredException ex) {
+            return true;
+        }
+    }
+
+    /**
+     * 解析JWT令牌，获取所有声明。调用方须自行处理 JwtValidationException。
+     * 令牌过期时抛出 {@link JwtExpiredException}，格式/签名错误时抛出 {@link JwtValidationException}。
+     *
+     * @param jwtToken JWT令牌
+     * @return TokenClaims对象（不会返回 null）
+     * @throws JwtExpiredException 令牌已过期
+     * @throws JwtValidationException 令牌无效
+     */
+    public TokenClaims parseTokenClaims(String jwtToken)
+    {
+        if (!StringUtils.hasText(jwtToken)) {
+            throw new IllegalArgumentException("JWT token must not be empty");
+        }
+        if (jwtToken.length() > MAX_TOKEN_LENGTH) {
+            throw new JwtValidationException("JWT token exceeds maximum allowed length");
+        }
+
+        log.trace("Verifying and parsing JWT claims");
+        final SignedJWT signedJwt;
+        try {
+            // Only 3-part compact JWS is accepted; 5-part JWE and unsigned tokens are rejected.
+            signedJwt = SignedJWT.parse(jwtToken);
+        }
+        catch (ParseException ex) {
+            throw new JwtValidationException("Malformed JWT token", ex);
+        }
+
+        JWSHeader header = signedJwt.getHeader();
+        if (header.getCustomParam("zip") != null) {
+            throw new JwtValidationException("Compressed JWT tokens are not supported");
+        }
+        if (!algorithm.equals(header.getAlgorithm())) {
+            throw new JwtValidationException("Unexpected JWT algorithm: " + header.getAlgorithm());
+        }
+
+        final boolean verified;
+        try {
+            // Always verify MAC signature before parsing the payload JSON.
+            verified = signedJwt.verify(verifier);
+        }
+        catch (JOSEException ex) {
+            throw new JwtValidationException("JWT signature verification error", ex);
+        }
+        if (!verified) {
+            throw new JwtValidationException("JWT signature verification failed");
+        }
+
+        final JWTClaimsSet claimsSet;
+        try {
+            claimsSet = signedJwt.getJWTClaimsSet();
+        }
+        catch (ParseException ex) {
+            throw new JwtValidationException("Malformed JWT claims", ex);
+        }
+
+        Date now = new Date();
+        Date expiration = claimsSet.getExpirationTime();
+        if (expiration != null && !expiration.after(now)) {
+            throw new JwtExpiredException("JWT token expired at " + expiration);
+        }
+        Date notBefore = claimsSet.getNotBeforeTime();
+        if (notBefore != null && notBefore.after(now)) {
+            throw new JwtValidationException("JWT token is not active before " + notBefore);
+        }
+
+        Map<String, Object> rawClaims = Collections.unmodifiableMap(new HashMap<>(claimsSet.getClaims()));
+        return new TokenClaims(
+            claimsSet.getSubject(),
+            claimsSet.getJWTID(),
+            claimsSet.getIssueTime(),
+            expiration,
+            extractAuthoritiesFromRaw(rawClaims.get("authorities")),
+            extractAuthVersionFromRaw(rawClaims.get("authVersion")),
+            rawClaims
+        );
+    }
+
+    private static List<String> extractAuthoritiesFromRaw(Object raw)
+    {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item != null) {
+                result.add(String.valueOf(item));
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    private static int extractAuthVersionFromRaw(Object raw)
+    {
         if (raw instanceof Number number) {
             return number.intValue();
         }
@@ -222,64 +427,21 @@ public class JwtService
     }
 
     /**
-     * 提取JWT令牌中的过期时间
-     *
-     * @param token JWT令牌
-     * @return 过期时间
-     */
-    private Date extractExpiration(String token)
-    {
-        return extractClaim(token, Claims::getExpiration);
-    }
-
-    /**
-     * 判断令牌是否已过期
-     *
-     * @param token JWT令牌
-     * @return 是否过期
-     */
-    public boolean isTokenExpired(String token)
-    {
-        return extractExpiration(token).before(new Date());
-    }
-
-    /**
-     * 解析JWT令牌，获取所有声明。调用方须自行处理 JwtException。
-     * 令牌过期时抛出 {@link ExpiredJwtException}，格式/签名错误时抛出 {@link JwtException}。
-     *
-     * @param jwtToken JWT令牌
-     * @return Claims对象（不会返回 null）
-     * @throws ExpiredJwtException 令牌已过期
-     * @throws JwtException 令牌无效
-     */
-    public Claims parseTokenClaims(String jwtToken)
-    {
-        log.trace("Verifying and parsing JWT claims");
-        return parser.parseSignedClaims(jwtToken).getPayload();
-    }
-
-    /**
      * 解析JWT令牌，获取所有声明（兼容旧调用，异常时返回 null）
      *
      * @param jwtToken JWT令牌
-     * @return Claims对象或null
+     * @return TokenClaims对象或null
      */
-    private Claims extractAllClaims(String jwtToken)
+    private TokenClaims extractAllClaims(String jwtToken)
     {
         try {
             return parseTokenClaims(jwtToken);
         }
-        catch (ExpiredJwtException ex) {
+        catch (JwtExpiredException ex) {
             log.debug("Expired JWT token: {}", ex.getMessage());
         }
-        catch (UnsupportedJwtException ex) {
-            log.warn("Unsupported JWT token: {}", ex.getMessage());
-        }
-        catch (MalformedJwtException ex) {
-            log.warn("Malformed JWT token: {}", ex.getMessage());
-        }
-        catch (SignatureException ex) {
-            log.warn("JWT signature verification failed: {}", ex.getMessage());
+        catch (JwtValidationException ex) {
+            log.warn("Invalid JWT token: {}", ex.getMessage());
         }
         catch (IllegalArgumentException ex) {
             log.debug("Empty JWT claims string: {}", ex.getMessage());

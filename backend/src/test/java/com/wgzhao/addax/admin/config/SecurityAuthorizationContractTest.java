@@ -14,7 +14,6 @@ import com.wgzhao.addax.admin.service.AuthzService;
 import com.wgzhao.addax.admin.service.JwtService;
 import com.wgzhao.addax.admin.service.UserAuthStateService;
 import com.wgzhao.addax.admin.service.UserSourceGrantService;
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,9 +116,7 @@ class SecurityAuthorizationContractTest
 
     private void stubJwt(String token, String username, String role)
     {
-        Claims claims = mock(Claims.class);
-        when(claims.getSubject()).thenReturn(username);
-        when(claims.getId()).thenReturn("jti-" + username);
+        JwtService.TokenClaims claims = JwtService.TokenClaims.of(username, "jti-" + username, 1);
         when(jwtService.parseTokenClaims(token)).thenReturn(claims);
         when(jwtService.authVersion(claims)).thenReturn(1);
         when(userAuthStateService.load(username)).thenReturn(

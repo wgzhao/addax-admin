@@ -4,9 +4,6 @@ import com.wgzhao.addax.admin.audit.AuditRecorder;
 import com.wgzhao.addax.admin.audit.AuditRequestFilter;
 import com.wgzhao.addax.admin.service.JwtService;
 import com.wgzhao.addax.admin.service.UserAuthStateService;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -83,11 +80,11 @@ public class JwtFilter
             return;
         }
 
-        Claims claims;
+        JwtService.TokenClaims claims;
         try {
             claims = jwtService.parseTokenClaims(token);
         }
-        catch (ExpiredJwtException ex) {
+        catch (JwtService.JwtExpiredException ex) {
             log.debug("JWT token expired for request {}", request.getRequestURI());
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",
                 "API", null, request.getRequestURI(), null, "TOKEN_EXPIRED", ex,
@@ -97,7 +94,7 @@ public class JwtFilter
             response.getWriter().write("{\"message\":\"token 已过期\"}");
             return;
         }
-        catch (JwtException | IllegalArgumentException ex) {
+        catch (JwtService.JwtValidationException | IllegalArgumentException ex) {
             log.debug("Invalid JWT token for request {}: {}", request.getRequestURI(), ex.getMessage());
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",
                 "API", null, request.getRequestURI(), null, "TOKEN_INVALID", ex,
@@ -106,7 +103,7 @@ public class JwtFilter
             return;
         }
 
-        String username = claims.getSubject();
+        String username = claims.subject();
         if (username == null || username.isBlank()) {
             auditRecorder.independentFailure("AUTH_TOKEN_REJECTED", "AUTH", "WARNING",
                 "API", null, request.getRequestURI(), null, "TOKEN_SUBJECT_MISSING", null,
@@ -133,7 +130,7 @@ public class JwtFilter
             return;
         }
 
-        request.setAttribute(AuditRequestFilter.JWT_ID_ATTRIBUTE, claims.getId());
+        request.setAttribute(AuditRequestFilter.JWT_ID_ATTRIBUTE, claims.id());
         List<SimpleGrantedAuthority> authorities =
             List.of(new SimpleGrantedAuthority(state.role()));
 
