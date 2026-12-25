@@ -136,6 +136,19 @@ public class RdbmsSourceAdapter implements SourceAdapter
                     }
                 }
             }
+            else if (DbUtil.getDbType(source.url()) == DbType.CLICKHOUSE)
+            {
+                // ClickHouse JDBC v2 reports databases as schemas; getCatalogs() always answers an
+                // empty result set, so query accessible databases directly.
+                try (Statement st = connection.createStatement();
+                    ResultSet databases = st.executeQuery("SELECT name FROM system.databases ORDER BY name"))
+                {
+                    while (databases.next())
+                    {
+                        result.add(databases.getString(1));
+                    }
+                }
+            }
             else
             {
                 try (ResultSet catalogs = connection.getMetaData().getCatalogs())
@@ -222,7 +235,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
             case SQLSERVER -> "dbo";
             // Oracle's JDBC catalog is null; the selected namespace is the schema (OWNER). Without
             // it a table name present in two schemas reads the wrong columns.
-            case ORACLE -> db;
+            case ORACLE, CLICKHOUSE -> db;
             default -> null;
         };
         Set<String> primaryKeys = new HashSet<>();
@@ -252,9 +265,11 @@ public class RdbmsSourceAdapter implements SourceAdapter
             catalog = db;
             schema = null;
         }
-        if (DbUtil.getDbType(source.url()) == DbType.ORACLE)
+        DbType dialect = DbUtil.getDbType(source.url());
+        if (dialect == DbType.ORACLE || dialect == DbType.CLICKHOUSE)
         {
-            // Oracle identifies a table by schema, not catalog; getSchema() is only the login user.
+            // Oracle and ClickHouse identify a table by schema, not catalog; getSchema() is only
+            // the login/default database, not the selected collection namespace.
             catalog = null;
             schema = db == null || db.isBlank() ? connection.getSchema() : db;
         }
@@ -301,8 +316,8 @@ public class RdbmsSourceAdapter implements SourceAdapter
         DbType dialect = DbUtil.getDbType(source.url());
         boolean catalogDialect = dialect == DbType.MYSQL || dialect == DbType.SQLSERVER;
         String catalog = catalogDialect && database != null && !database.isBlank() ? database : null;
-        String schema = dialect == DbType.POSTGRESQL && database != null && !database.isBlank()
-            ? database : null;
+        boolean schemaDialect = dialect == DbType.POSTGRESQL || dialect == DbType.CLICKHOUSE;
+        String schema = schemaDialect && database != null && !database.isBlank() ? database : null;
         try (Connection connection = jdbcConnectionManager.open(source.url(), source.username(), source.password()))
         {
             if (connection == null)
