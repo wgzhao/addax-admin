@@ -222,7 +222,9 @@ public class RdbmsSourceAdapter implements SourceAdapter
         DbType dialect = DbUtil.getDbType(source.url());
         String catalog = switch (dialect)
         {
-            case MYSQL, SQLSERVER -> db;
+            // ClickHouse JDBC v1 defaults to databaseTerm=catalog while v2 only reads schema;
+            // pass the database in both slots so either driver generation filters correctly.
+            case MYSQL, SQLSERVER, CLICKHOUSE -> db;
             default -> null;
         };
         String schema = switch (dialect)
@@ -266,12 +268,18 @@ public class RdbmsSourceAdapter implements SourceAdapter
             schema = null;
         }
         DbType dialect = DbUtil.getDbType(source.url());
-        if (dialect == DbType.ORACLE || dialect == DbType.CLICKHOUSE)
+        if (dialect == DbType.ORACLE)
         {
-            // Oracle and ClickHouse identify a table by schema, not catalog; getSchema() is only
-            // the login/default database, not the selected collection namespace.
+            // Oracle identifies a table by schema, not catalog; getSchema() is only the login user.
             catalog = null;
             schema = db == null || db.isBlank() ? connection.getSchema() : db;
+        }
+        if (dialect == DbType.CLICKHOUSE)
+        {
+            // v1 defaults to databaseTerm=catalog and v2 only reads schema; set both so either works.
+            String selected = db == null || db.isBlank() ? connection.getSchema() : db;
+            catalog = selected;
+            schema = selected;
         }
         return readColumns(connection.getMetaData().getColumns(catalog, schema, tableName, null),
             Set.of(), false);
@@ -314,7 +322,8 @@ public class RdbmsSourceAdapter implements SourceAdapter
     public SourceTableHints tableHints(SourceRef source, String database, String table)
     {
         DbType dialect = DbUtil.getDbType(source.url());
-        boolean catalogDialect = dialect == DbType.MYSQL || dialect == DbType.SQLSERVER;
+        boolean catalogDialect = dialect == DbType.MYSQL || dialect == DbType.SQLSERVER
+            || dialect == DbType.CLICKHOUSE;
         String catalog = catalogDialect && database != null && !database.isBlank() ? database : null;
         boolean schemaDialect = dialect == DbType.POSTGRESQL || dialect == DbType.CLICKHOUSE;
         String schema = schemaDialect && database != null && !database.isBlank() ? database : null;

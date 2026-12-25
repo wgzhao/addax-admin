@@ -46,7 +46,7 @@ class ClickHouseSourceMetadataTest
     }
 
     @Test
-    void passesSelectedDatabaseAsClickHouseSchemaForColumnsAndPrimaryKeys() throws Exception
+    void passesSelectedDatabaseForBothClickHouseDriverGenerations() throws Exception
     {
         JdbcConnectionManager connections = mock(JdbcConnectionManager.class);
         Connection connection = mock(Connection.class);
@@ -55,20 +55,20 @@ class ClickHouseSourceMetadataTest
         when(connection.getMetaData()).thenReturn(metadata);
         ResultSet keys = emptyResultSet();
         ResultSet columns = emptyResultSet();
-        when(metadata.getPrimaryKeys(isNull(), eq("logs"), eq("events"))).thenReturn(keys);
-        when(metadata.getColumns(isNull(), eq("logs"), eq("events"), isNull())).thenReturn(columns);
+        when(metadata.getPrimaryKeys(eq("logs"), eq("logs"), eq("events"))).thenReturn(keys);
+        when(metadata.getColumns(eq("logs"), eq("logs"), eq("events"), isNull())).thenReturn(columns);
 
         adapter(connections).inspectSchema(SOURCE, "logs", "events", SchemaMode.PREVIEW);
         adapter(connections).tableHints(SOURCE, "logs", "events");
 
         verify(metadata, org.mockito.Mockito.times(2))
-            .getPrimaryKeys(isNull(), eq("logs"), eq("events"));
+            .getPrimaryKeys(eq("logs"), eq("logs"), eq("events"));
         verify(metadata, org.mockito.Mockito.times(2))
-            .getColumns(isNull(), eq("logs"), eq("events"), isNull());
+            .getColumns(eq("logs"), eq("logs"), eq("events"), isNull());
     }
 
     @Test
-    void usesSelectedDatabaseAsClickHouseSchemaOnColumnRefresh() throws Exception
+    void usesSelectedDatabaseForBothClickHouseDriverGenerationsOnColumnRefresh() throws Exception
     {
         JdbcConnectionManager connections = mock(JdbcConnectionManager.class);
         Connection connection = mock(Connection.class);
@@ -77,11 +77,11 @@ class ClickHouseSourceMetadataTest
         when(connection.getMetaData()).thenReturn(metadata);
         when(connection.getSchema()).thenReturn("default");
         ResultSet columns = emptyResultSet();
-        when(metadata.getColumns(isNull(), eq("logs"), eq("events"), isNull())).thenReturn(columns);
+        when(metadata.getColumns(eq("logs"), eq("logs"), eq("events"), isNull())).thenReturn(columns);
 
         adapter(connections).inspectSchema(SOURCE, "logs", "events", SchemaMode.COLUMN_REFRESH);
 
-        verify(metadata).getColumns(isNull(), eq("logs"), eq("events"), isNull());
+        verify(metadata).getColumns(eq("logs"), eq("logs"), eq("events"), isNull());
     }
 
     private static RdbmsSourceAdapter adapter(JdbcConnectionManager connections)
