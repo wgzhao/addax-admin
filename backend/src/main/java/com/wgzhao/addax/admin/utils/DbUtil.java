@@ -142,7 +142,7 @@ public class DbUtil
      * Units follow each driver: PostgreSQL uses seconds; SQL Server uses seconds for login and
      * milliseconds for the socket; ClickHouse uses milliseconds for both.
      */
-    private static String withJdbcTimeouts(String url)
+    static String withJdbcTimeouts(String url)
     {
         if (url == null) {
             return null;
@@ -163,7 +163,10 @@ public class DbUtil
                 "socketTimeout=" + SOCKET_TIMEOUT_MS, ';');
         }
         if (lower.startsWith("jdbc:clickhouse:")) {
-            return appendTimeouts(url, "connect_timeout=" + CONNECT_TIMEOUT_MS,
+            // Recent clickhouse-jdbc defaults to the client-v2 driver, which rejects the legacy v1
+            // connect_timeout key with ClientMisconfigurationException; v1 silently ignores the
+            // v2 name and keeps its own bounded defaults.
+            return appendTimeouts(url, "connection_timeout=" + CONNECT_TIMEOUT_MS,
                 "socket_timeout=" + SOCKET_TIMEOUT_MS, separator);
         }
         return url;
