@@ -952,10 +952,32 @@ public class TableService
             // partial unique indexes.
             collectionScopeService.applyRouteKeys(etl);
         }
+        // The edit form posts the whole row captured when the page opened. Runtime and audit fields
+        // are owned by the executor and DB triggers; replaying stale copies would overwrite a
+        // completion written while the page was open (status back to R, duration/end_time cleared).
+        preserveServerManagedFields(etl, existing);
         setChangedBy(username);
         EtlTable saved = etlTableRepo.save(etl);
         invalidateEncryptionStatusAfterCommit();
         return saved;
+    }
+
+    private static void preserveServerManagedFields(EtlTable target, EtlTable existing)
+    {
+        target.setStatus(existing.getStatus());
+        target.setRetryCnt(existing.getRetryCnt());
+        target.setStartTime(existing.getStartTime());
+        target.setEndTime(existing.getEndTime());
+        target.setDuration(existing.getDuration());
+        target.setCreatedAt(existing.getCreatedAt());
+        target.setUpdatedAt(existing.getUpdatedAt());
+        target.setRetiredAt(existing.getRetiredAt());
+        target.setRetiredBy(existing.getRetiredBy());
+        if (existing.getTargetSchemaFingerprint() != null) {
+            // External-collection creation intentionally supplies the fingerprint on a new row;
+            // once set, only contract refresh may change it.
+            target.setTargetSchemaFingerprint(existing.getTargetSchemaFingerprint());
+        }
     }
 
     private boolean routeChanged(EtlTable before, EtlTable after)
