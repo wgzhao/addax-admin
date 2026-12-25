@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.12.2
+
+### Fixed
+
+- 修复 ClickHouse JDBC 客户端 v2 连接超时属性名错误（#226）：`jdbc:clickhouse:` 连接由 V1 的 `connect_timeout` 改为 client-v2 的 `connection_timeout`（`socket_timeout` 通用保留），避免新驱动因不识别旧属性抛出 `ClientMisconfigurationException`；旧版 V1 驱动仍可正常使用。
+- 修复 ClickHouse 元数据浏览命名空间映射错误（#226）：改为通过 `schemas` 列举数据库，并在列/主键/表提示查询中用所选 schema 限定，同时兼容 V1 驱动的 `database` 术语，解决驱动 v2 下列表为空或元数据查询错库的问题。
+- 修复编辑采集表时旧表单整行覆盖服务端字段的问题（#227）：更新表时保留 `status`、`retryCnt`、`startTime`、`endTime`、`duration`、`createdAt`、`updatedAt`、退役字段及已有的 `targetSchemaFingerprint` 等运行时与审计字段，防止页面打开期间完成的任务被回写为运行中并清空耗时。
+
 ## 4.12.1
 
 ### Security
