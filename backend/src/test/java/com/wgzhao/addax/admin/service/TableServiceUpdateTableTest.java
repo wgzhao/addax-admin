@@ -27,11 +27,7 @@ class TableServiceUpdateTableTest
     void staleEditSubmissionDoesNotOverwriteRuntimeCompletionState()
     {
         EtlTableRepo tableRepo = mock(EtlTableRepo.class);
-        EntityManager entityManager = mock(EntityManager.class);
-        Query query = mock(Query.class);
-        when(entityManager.createNativeQuery(anyString())).thenReturn(query);
-        when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn("");
+        EntityManager entityManager = mockEntityManager();
 
         Date started = new Date(1_000_000L);
         Date finished = new Date(2_000_000L);
@@ -49,9 +45,10 @@ class TableServiceUpdateTableTest
         existing.setSplitPk("ts_bucket_start");
         existing.setTargetSchemaFingerprint("fp-current");
 
+        // Untouched status/retryCnt are omitted (null) by the edit form.
         EtlTable stale = routeTable();
-        stale.setStatus("R");
-        stale.setRetryCnt(3);
+        stale.setStatus(null);
+        stale.setRetryCnt(null);
         stale.setStartTime(started);
         stale.setEndTime(null);
         stale.setDuration(0L);
@@ -63,7 +60,66 @@ class TableServiceUpdateTableTest
         when(tableRepo.findById(1L)).thenReturn(Optional.of(existing));
         when(tableRepo.save(any(EtlTable.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        TableService service = new TableService(
+        EtlTable saved = service(tableRepo, entityManager).updateTable(stale, "admin");
+
+        assertEquals("Y", saved.getStatus());
+        assertEquals(506L, saved.getDuration());
+        assertEquals(started, saved.getStartTime());
+        assertEquals(finished, saved.getEndTime());
+        assertEquals(3, saved.getRetryCnt());
+        assertEquals(createdAt, saved.getCreatedAt());
+        assertEquals(updatedAt, saved.getUpdatedAt());
+        assertEquals("fp-current", saved.getTargetSchemaFingerprint());
+        assertEquals("ts_bucket_start", saved.getSplitPk());
+    }
+
+    @Test
+    void explicitStatusAndRetryChangeIsAppliedWhileRuntimeFieldsStayServerOwned()
+    {
+        EtlTableRepo tableRepo = mock(EtlTableRepo.class);
+        EntityManager entityManager = mockEntityManager();
+
+        Date started = new Date(1_000_000L);
+        Date finished = new Date(2_000_000L);
+
+        EtlTable existing = routeTable();
+        existing.setStatus("X");
+        existing.setRetryCnt(3);
+        existing.setStartTime(started);
+        existing.setEndTime(finished);
+        existing.setDuration(120L);
+
+        EtlTable edit = routeTable();
+        edit.setStatus("N");
+        edit.setRetryCnt(5);
+        edit.setEndTime(null);
+        edit.setDuration(0L);
+
+        when(tableRepo.findById(1L)).thenReturn(Optional.of(existing));
+        when(tableRepo.save(any(EtlTable.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        EtlTable saved = service(tableRepo, entityManager).updateTable(edit, "admin");
+
+        assertEquals("N", saved.getStatus());
+        assertEquals(5, saved.getRetryCnt());
+        assertEquals(started, saved.getStartTime());
+        assertEquals(finished, saved.getEndTime());
+        assertEquals(120L, saved.getDuration());
+    }
+
+    private static EntityManager mockEntityManager()
+    {
+        EntityManager entityManager = mock(EntityManager.class);
+        Query query = mock(Query.class);
+        when(entityManager.createNativeQuery(anyString())).thenReturn(query);
+        when(query.setParameter(anyString(), any())).thenReturn(query);
+        when(query.getSingleResult()).thenReturn("");
+        return entityManager;
+    }
+
+    private static TableService service(EtlTableRepo tableRepo, EntityManager entityManager)
+    {
+        return new TableService(
             tableRepo,
             mock(ColumnService.class),
             mock(JobContentService.class),
@@ -82,18 +138,6 @@ class TableServiceUpdateTableTest
             mock(PluginConfigSecretValidator.class),
             mock(SecretMigrationService.class)
         );
-
-        EtlTable saved = service.updateTable(stale, "admin");
-
-        assertEquals("Y", saved.getStatus());
-        assertEquals(506L, saved.getDuration());
-        assertEquals(started, saved.getStartTime());
-        assertEquals(finished, saved.getEndTime());
-        assertEquals(3, saved.getRetryCnt());
-        assertEquals(createdAt, saved.getCreatedAt());
-        assertEquals(updatedAt, saved.getUpdatedAt());
-        assertEquals("fp-current", saved.getTargetSchemaFingerprint());
-        assertEquals("ts_bucket_start", saved.getSplitPk());
     }
 
     private static EtlTable routeTable()

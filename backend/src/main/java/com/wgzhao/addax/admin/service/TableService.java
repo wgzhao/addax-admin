@@ -955,6 +955,8 @@ public class TableService
         // The edit form posts the whole row captured when the page opened. Runtime and audit fields
         // are owned by the executor and DB triggers; replaying stale copies would overwrite a
         // completion written while the page was open (status back to R, duration/end_time cleared).
+        // The form omits status/retryCnt unless the operator changed them, so only an explicit
+        // value is treated as an intentional change.
         preserveServerManagedFields(etl, existing);
         setChangedBy(username);
         EtlTable saved = etlTableRepo.save(etl);
@@ -964,8 +966,14 @@ public class TableService
 
     private static void preserveServerManagedFields(EtlTable target, EtlTable existing)
     {
-        target.setStatus(existing.getStatus());
-        target.setRetryCnt(existing.getRetryCnt());
+        // Null means the caller did not touch the field; any explicit value is an operator change
+        // and must be honored (otherwise the detail form's status/retry select silently no-ops).
+        if (target.getStatus() == null) {
+            target.setStatus(existing.getStatus());
+        }
+        if (target.getRetryCnt() == null) {
+            target.setRetryCnt(existing.getRetryCnt());
+        }
         target.setStartTime(existing.getStartTime());
         target.setEndTime(existing.getEndTime());
         target.setDuration(existing.getDuration());

@@ -60,7 +60,7 @@
 
         <v-tabs-window v-model="currentTab" class="mt-4">
           <v-tabs-window-item value="info">
-            <TableDetail ref="detailRef" />
+            <TableDetail ref="detailRef" @updated="handleTableUpdated" />
           </v-tabs-window-item>
           <v-tabs-window-item v-if="canOperateTable" value="logs">
             <LogFiles />
@@ -200,6 +200,11 @@
     },
     { immediate: true }
   );
+
+  // The header alert reads status from this page's own fetch; keep it in sync after an edit.
+  const handleTableUpdated = (updated: { status?: string }) => {
+    tableStatus.value = updated.status || '';
+  };
 
   const handleTabChange = async (nextTab: unknown) => {
     const target = String(nextTab);

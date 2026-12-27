@@ -98,6 +98,7 @@
   import { useAuthStore } from '@/stores/auth';
 
   const route = useRoute();
+  const emit = defineEmits<{ updated: [table: VEtlWithSource] }>();
   // cast: unplugin-vue-router does not type custom route-block path params
   const tid = computed(() => Number((route.params as Record<string, string>).tid));
 
@@ -318,6 +319,11 @@
     table.value.writerPluginConfig = writerPluginConfig;
 
     const previousFilter = normalizeFilter(originalTable.value?.filter);
+    const loaded = originalTable.value;
+    const statusChanged = loaded != null && table.value.status !== loaded.status;
+    const rawRetryCnt: unknown = table.value.retryCnt;
+    const nextRetryCnt = rawRetryCnt === '' || rawRetryCnt == null ? null : Number(rawRetryCnt);
+    const retryCntChanged = loaded != null && nextRetryCnt !== (loaded.retryCnt ?? null);
 
     const etlTableData: Partial<EtlTable> = {
       id: table.value.id,
@@ -337,8 +343,10 @@
       splitPk: table.value.splitPk,
       autoPk: table.value.autoPk,
       filter: table.value.filter,
-      status: table.value.status,
-      retryCnt: table.value.retryCnt,
+      // Omitted when untouched so a stale form cannot roll back a runtime status/retry written
+      // while the page was open; the backend keeps its current value for null.
+      status: statusChanged ? table.value.status : undefined,
+      retryCnt: retryCntChanged && nextRetryCnt != null ? nextRetryCnt : undefined,
       startTime: table.value.startTime,
       endTime: table.value.endTime,
       maxRuntime: table.value.maxRuntime,
@@ -372,6 +380,7 @@
       originalTable.value = cloneTable(table.value);
       editing.value = false;
       markClean();
+      emit('updated', cloneTable(table.value));
     } catch (err) {
       notify('保存失败: ' + ((err as Error)?.message || String(err)), 'error');
     } finally {
