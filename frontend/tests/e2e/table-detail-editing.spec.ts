@@ -242,6 +242,9 @@ test('basic detail starts read-only and validates before an explicit save', asyn
   await expect.poll(() => saves.length).toBe(1);
   expect(saves[0].startAt).toBe('02:45');
   expect(saves[0].maxRuntime).toBe(3600);
+  // Untouched runtime fields are omitted so the backend keeps their current values.
+  expect(saves[0]).not.toHaveProperty('status');
+  expect(saves[0]).not.toHaveProperty('retryCnt');
   await expect(page.getByRole('button', { name: '编辑配置' })).toBeVisible();
 
   fs.mkdirSync(screenshotsDir, { recursive: true });
@@ -262,6 +265,38 @@ test('basic detail starts read-only and validates before an explicit save', asyn
       2
     )
   );
+});
+
+test('changing status and retry count posts them explicitly and clears the paused alert', async ({
+  page,
+}) => {
+  await mockSession(page);
+  const saves: Record<string, unknown>[] = [];
+  await mockApi(page, {
+    detail: { ...table, status: 'X', retryCnt: 2 },
+    onSave: payload => saves.push(payload),
+  });
+  await page.goto('/table/detail/101?tab=info');
+
+  await expect(page.getByText('该采集表已停采')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: '编辑配置' }).click();
+
+  const statusBlock = page
+    .locator('.field-block')
+    .filter({ has: page.locator('.field-label', { hasText: '采集状态' }) });
+  await statusBlock.locator('.v-select').click();
+  await page.getByRole('option', { name: '未采集' }).click();
+  const retryBlock = page
+    .locator('.field-block')
+    .filter({ has: page.locator('.field-label', { hasText: '剩余次数' }) });
+  await retryBlock.locator('input').fill('5');
+  await page.getByRole('button', { name: '保存更改' }).click();
+
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0].status).toBe('N');
+  expect(saves[0].retryCnt).toBe(5);
+  await expect(page.getByText('该采集表已停采')).toHaveCount(0);
+  await expect(page.locator('.hero-title-row .v-chip')).toContainText('未采集');
 });
 
 test('MANAGED filter-only save warns that the job content is stale', async ({ page }) => {
