@@ -6,6 +6,7 @@ import com.wgzhao.addax.admin.dto.AddaxValidationResult;
 import com.wgzhao.addax.admin.dto.TaskResultDto;
 import com.wgzhao.addax.admin.model.EtlStatistic;
 import com.wgzhao.addax.admin.repository.EtlStatisticRepo;
+import com.wgzhao.addax.admin.utils.AddaxExecutable;
 import com.wgzhao.addax.admin.utils.CommandExecutor;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +28,7 @@ import java.util.Optional;
  * 校验「Addax 程序目录」配置是否正确。
  *
  * <p>校验在后端执行，因为目录位于后端进程所在文件系统。依次做：目录存在与权限、
- * bin/addax.sh 存在且可执行、conf/core.json 的 core.server.address 指向本后端 /api/v1/log/job-report
+ * bin/addax（优先）或 bin/addax.sh 存在且可执行、conf/core.json 的 core.server.address 指向本后端 /api/v1/log/job-report
  * 且端口一致，最后以 stream→stream 冒烟任务跑通「执行 + 上报」闭环。冒烟统计写入 etl_statistic
  * 后立即删除，不污染真实统计与仪表盘。</p>
  */
@@ -95,12 +96,19 @@ public class AddaxValidationService
             return new AddaxValidationResult(false, checks);
         }
 
-        // 2. bin/addax.sh 存在且有权限、可执行
-        Path script = dir.resolve("bin").resolve("addax.sh");
-        boolean scriptOk = Files.isRegularFile(script) && Files.isReadable(script) && Files.isExecutable(script);
-        checks.add(new AddaxCheckItem("addaxScript", "bin/addax.sh", status(scriptOk),
-            scriptOk ? "脚本存在且可执行" : "脚本缺失或缺少可执行权限",
-            scriptOk ? null : "确认文件存在，并执行 chmod +x " + script));
+        // 2. bin/addax (Go binary) 优先，回退 bin/addax.sh；至少一个存在且可读可执行
+        Optional<Path> executable = AddaxExecutable.resolve(dir);
+        boolean scriptOk = executable.isPresent();
+        String executableName = executable
+            .map(p -> dir.relativize(p).toString())
+            .orElse("bin/" + AddaxExecutable.BINARY_NAME + " 或 bin/" + AddaxExecutable.SCRIPT_NAME);
+        Path script = executable.orElse(dir.resolve("bin").resolve(AddaxExecutable.SCRIPT_NAME));
+        checks.add(new AddaxCheckItem("addaxScript", "Addax 可执行文件", status(scriptOk),
+            scriptOk ? "找到可执行文件: " + executableName
+                : "未找到可读且可执行的 bin/" + AddaxExecutable.BINARY_NAME
+                    + " 或 bin/" + AddaxExecutable.SCRIPT_NAME,
+            scriptOk ? null : "确认 " + dir.resolve("bin").resolve(AddaxExecutable.BINARY_NAME)
+                + " 或 " + script + " 存在，并执行 chmod +x"));
         if (!scriptOk) {
             return new AddaxValidationResult(false, checks);
         }

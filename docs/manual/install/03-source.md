@@ -226,7 +226,7 @@ sudo systemctl reload nginx
 
 1. 打开前端地址，使用 `admin` / `admin123` 登录，并立即修改密码。
 2. 进入「系统配置」，把「Addax 程序目录」设置为后端进程可访问的 Addax 安装路径，例如 `/opt/app/addax`。
-3. 保证服务账号对 Addax 目录可写（`bin/addax.sh` 要可执行、`log/` 要可写）。账号与前面步骤保持一致：
+3. 保证服务账号对 Addax 目录可写（`bin/addax` 或 `bin/addax.sh` 要可执行、`log/` 要可写）。账号与前面步骤保持一致：
 
    ```bash
    sudo chown -R addax:addax /opt/app/addax   # 服务账号是 hive 时改成 hive:hive
@@ -238,7 +238,7 @@ sudo systemctl reload nginx
    "address": "http://127.0.0.1:50601/api/v1/log/job-report"
    ```
 
-5. 回到「系统配置」点击「校验」，确认程序目录、`bin/addax.sh`、`conf/core.json`、上报地址和冒烟任务全部通过。
+5. 回到「系统配置」点击「校验」，确认程序目录、`bin/addax`（或 `bin/addax.sh`）、`conf/core.json`、上报地址和冒烟任务全部通过。
 6. 配置采集源、目标端，按 [快速上手](../usage/01-quick-start.md) 创建第一张采集表。
 7. 检查后端端口和日志：
 
