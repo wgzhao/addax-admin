@@ -12,7 +12,6 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
-import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.collection.IdentifierPolicy;
 import com.wgzhao.addax.admin.service.source.ColumnTypeMapping;
 import com.wgzhao.addax.admin.service.source.FilterFormat;
@@ -56,7 +55,6 @@ public class EsSourceAdapter
     private final EsSchemaInspector schemaInspector;
     private final EsTypeMapper typeMapper;
     private final EsFilterBuilder filterBuilder;
-    private final AddaxPluginLocator pluginLocator;
     private final ObjectMapper objectMapper;
     private final CredentialCipherService credentialCipherService;
 
@@ -71,7 +69,7 @@ public class EsSourceAdapter
     {
         return new SourceDescriptor(getType(), "Elasticsearch", "从 Elasticsearch 索引读取文档",
             "ELASTICSEARCH", List.of("endpoints", "options", "username", "password"),
-            capabilities(), defaultFilter(), readerPluginInstalled());
+            capabilities(), defaultFilter());
     }
 
     @Override
@@ -408,10 +406,5 @@ public class EsSourceAdapter
     public String readerPluginName(SourceRef source)
     {
         return READER_PLUGIN;
-    }
-
-    private Boolean readerPluginInstalled()
-    {
-        return pluginLocator.isReaderInstalled(READER_PLUGIN);
     }
 }

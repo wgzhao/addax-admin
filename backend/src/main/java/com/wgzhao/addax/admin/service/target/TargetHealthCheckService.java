@@ -11,10 +11,10 @@ import com.wgzhao.addax.admin.model.EtlTarget;
 import com.wgzhao.addax.admin.repository.EtlStatisticRepo;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.security.SecureTempFiles;
-import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.DictService;
 import com.wgzhao.addax.admin.service.JobReportTokenService;
 import com.wgzhao.addax.admin.service.impl.HdfsTargetAdapter;
+import com.wgzhao.addax.admin.utils.AddaxExecutable;
 import com.wgzhao.addax.admin.utils.CommandExecutor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * <p>HDFS 目标端有两段完全独立的配置：HiveServer2（建表、元数据）与 HDFS 写入（
  * defaultFS/hdfs-site/Kerberos/格式）。JDBC 连通只说明前者，因此这里额外跑一个
  * streamreader → hdfswriter 探针任务，使用与采集作业相同的 writer 参数渲染逻辑，经同一个
- * {@code bin/addax.sh} 启动，写一行到目标前缀下的隐藏目录。探针走 {@code overwrite}，每个
+ * {@code bin/addax}（不存在时回退 {@code bin/addax.sh}）启动，写一行到目标前缀下的隐藏目录。探针走 {@code overwrite}，每个
  * 目标端只保留最后一次的文件，不会随校验次数增长。</p>
  *
  * <p>探针上报沿用负 tid 约定（{@link Constants#TARGET_SMOKE_TEST_TID}），跑完删除统计行，
@@ -63,7 +63,6 @@ public class TargetHealthCheckService
     // misconfiguration is reported before the multi-second HDFS probe starts.
     private static final List<TargetHealthCheckPlan.Item> HDFS_ITEMS = List.of(
         new TargetHealthCheckPlan.Item("addaxHome", "Addax 程序目录"),
-        new TargetHealthCheckPlan.Item("writerPlugin", "hdfswriter 插件"),
         new TargetHealthCheckPlan.Item("writerTemplate", "HDFS 写入模板"),
         new TargetHealthCheckPlan.Item("hiveJdbc", "HiveServer2 连接"),
         new TargetHealthCheckPlan.Item("hdfsWrite", "HDFS 写入冒烟"));
@@ -75,7 +74,6 @@ public class TargetHealthCheckService
     private final TargetAdapterRegistry adapterRegistry;
     private final HdfsTargetAdapter hdfsTargetAdapter;
     private final DictService dictService;
-    private final AddaxPluginLocator pluginLocator;
     private final EtlStatisticRepo etlStatisticRepo;
     private final ObjectMapper objectMapper;
     private final JobReportTokenService jobReportTokenService;
@@ -101,7 +99,6 @@ public class TargetHealthCheckService
         {
             case "jdbc" -> checkRdbms(target, adapter);
             case "addaxHome" -> checkAddaxHome();
-            case "writerPlugin" -> checkWriterPlugin();
             case "writerTemplate" -> checkWriterTemplate(target);
             case "hiveJdbc" -> checkHiveJdbc(target);
             case "hdfsWrite" -> checkHdfsWrite(target, addaxRuntimeReady());
@@ -174,24 +171,15 @@ public class TargetHealthCheckService
             homeOk ? null : "在系统配置中修正 Addax 程序目录，并确认后端进程可访问该路径");
     }
 
-    private AddaxCheckItem checkWriterPlugin()
-    {
-        Path homeDir = pluginLocator.addaxHome();
-        boolean homeOk = homeDir != null && Files.isDirectory(homeDir) && Files.isExecutable(homeDir);
-        Path writerPlugin = pluginLocator.writerPluginDir("hdfswriter");
-        boolean pluginOk = homeOk && writerPlugin != null && Files.isDirectory(writerPlugin);
-        return item("writerPlugin", pluginOk ? "ok" : (homeOk ? "fail" : "skip"),
-            pluginOk ? "插件目录存在: " + writerPlugin
-                : homeOk ? "未找到插件目录: " + writerPlugin : "Addax 程序目录不可用，跳过插件检查",
-            pluginOk ? null : "在 Addax 程序目录下安装 hdfswriter 插件（plugin/writer/hdfswriter）");
-    }
-
     private boolean addaxRuntimeReady()
     {
-        Path homeDir = pluginLocator.addaxHome();
-        Path writerPlugin = pluginLocator.writerPluginDir("hdfswriter");
-        return homeDir != null && Files.isDirectory(homeDir) && Files.isExecutable(homeDir)
-            && writerPlugin != null && Files.isDirectory(writerPlugin);
+        String home = dictService.getAddaxHome();
+        if (home == null || home.isBlank())
+        {
+            return false;
+        }
+        Path homeDir = Path.of(home);
+        return Files.isDirectory(homeDir) && Files.isExecutable(homeDir);
     }
 
     private AddaxCheckItem checkWriterTemplate(EtlTarget target)
@@ -230,7 +218,7 @@ public class TargetHealthCheckService
     {
         if (!addaxReady) {
             return item("hdfsWrite", "skip", "Addax 运行时不可用，跳过写入检查",
-                "先修正 Addax 程序目录或 hdfswriter 插件，再重新校验");
+                "先修正 Addax 程序目录，再重新校验");
         }
 
         HdfsTargetSettings settings;
@@ -257,7 +245,7 @@ public class TargetHealthCheckService
             jobFile = SecureTempFiles.createRestrictedTempFile("addax-target-check", ".json");
             Files.writeString(jobFile, job, StandardCharsets.UTF_8);
 
-            Path script = Path.of(dictService.getAddaxHome(), "bin", "addax.sh");
+            Path script = AddaxExecutable.resolveRequired(Path.of(dictService.getAddaxHome()));
             String reportToken = jobReportTokenService.issueSmokeToken(Constants.TARGET_SMOKE_TEST_TID);
             List<String> cmdArgs = List.of(
                 script.toString(),
@@ -294,7 +282,7 @@ public class TargetHealthCheckService
         }
         catch (IOException e) {
             return item("hdfsWrite", "fail", "无法启动 Addax: " + messageOf(e),
-                "确认 " + dictService.getAddaxHome() + "/bin/addax.sh 存在且可执行");
+                "确认 " + dictService.getAddaxHome() + "/bin/addax 或 /bin/addax.sh 存在且可执行");
         }
         catch (RuntimeException e) {
             return item("hdfsWrite", "fail", messageOf(e), "检查目标端 HDFS 设置后重试");

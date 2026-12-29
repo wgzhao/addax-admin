@@ -108,8 +108,8 @@ Hive JDBC 驱动与关系型驱动统一放在后端节点的 `${APP_HOME}/drive
 
 ### 目标端校验
 
-`HDFS` 目标端在「HDFS / Hive 设置」区提供「校验目标端」：清单先列出全部检查项（Addax 程序目录、
-`hdfswriter` 插件、`wH` 写入模板、HiveServer2 连接，以及一次真实的 `streamreader → hdfswriter`
+HDFS 目标端在「HDFS / Hive 设置」区提供「校验目标端」：清单先列出全部检查项（Addax 程序目录、
+`wH` 写入模板、HiveServer2 连接，以及一次真实的 `streamreader → hdfswriter`
 探针写入），点校验后逐项执行、逐条打勾。HiveServer2 能连通不代表 HDFS 能写，所以写入探针单独跑，
 并使用目标端自己的 `defaultFS`、`hdfsSitePath`、Kerberos、存储/压缩格式，经后端所在的 Addax
 运行时执行。改动任一设置会把清单重置为待校验，避免看到与当前配置不符的旧结论。
