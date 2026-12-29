@@ -116,11 +116,11 @@ docker compose exec redis redis-cli ping
 
 ## Addax 引擎
 
-### 提交任务失败，找不到 `bin/addax.sh`
+### 提交任务失败，找不到 `bin/addax` 或 `bin/addax.sh`
 
 说明系统配置中的“Addax 程序目录”不正确，或 Addax 没有挂载进容器。
 
-- 确认目录中包含 `bin/addax.sh`。
+- 确认目录中包含可读且可执行的 `bin/addax`（Go 版本）或 `bin/addax.sh`（旧版脚本）；两者都存在时优先使用 `bin/addax`。
 - Docker 部署时确认挂载路径与配置一致，例如 `/opt/app/addax`。
 - 修改配置后重新发起任务。
 

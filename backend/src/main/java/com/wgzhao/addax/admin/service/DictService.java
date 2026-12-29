@@ -89,16 +89,15 @@ public class DictService
     private static final String DEFAULT_RDBMS2RDBMS_JOB_TEMPLATE = """
         {
           "job": {
-            "content": {
-                "reader": ${reader},
-                 "writer": ${writer},
-              "setting": {
-                "speed": {
-                  "batchSize": 20480,
-                  "bytes": -1,
-                  "channel": 1
-                }
+            "setting": {
+              "speed": {
+                "byte": -1,
+                "channel": 1
               }
+            },
+            "content": {
+              "reader": ${reader},
+              "writer": ${writer}
             }
           }
         }
@@ -145,16 +144,15 @@ public class DictService
     private static final String DEFAULT_RDBMS2HDFS_JOB_TEMPLATE = """
         {
           "job": {
-            "content": {
-                "reader": ${reader},
-                 "writer": ${writer},
-              "setting": {
-                "speed": {
-                  "batchSize": 20480,
-                  "bytes": -1,
-                  "channel": 1
-                }
+            "setting": {
+              "speed": {
+                "byte": -1,
+                "channel": 1
               }
+            },
+            "content": {
+              "reader": ${reader},
+              "writer": ${writer}
             }
           }
         }

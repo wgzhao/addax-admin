@@ -116,7 +116,6 @@ public class RdbmsTargetAdapter
                 + "'; supported RDBMS dialects: " + rdbmsWriterPlugins.supportedDialectsText()
                 + " (plus HDFS/HIVE for Hive targets)");
         }
-        rdbmsWriterPlugins.requireInstalled(dialect);
     }
 
     @Override
@@ -388,7 +387,6 @@ public class RdbmsTargetAdapter
                 + table.getId() + ")");
         }
         String plugin = rdbmsWriterPlugins.pluginName(dbType);
-        rdbmsWriterPlugins.warnIfMissing(dbType);
 
         values.put("name", plugin);
         // Same identifier rules as the DDL side, otherwise a mixed-case table name is created as quoted

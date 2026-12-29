@@ -4,8 +4,6 @@ import java.util.List;
 
 /**
  * UI-facing description of a registered source engine.
- *
- * @param readerPluginInstalled null when the Addax home cannot be inspected
  */
 public record SourceDescriptor(
     String type,
@@ -14,8 +12,7 @@ public record SourceDescriptor(
     String connectionMode,
     List<String> fields,
     SourceCapabilities capabilities,
-    String defaultFilter,
-    Boolean readerPluginInstalled
+    String defaultFilter
 )
 {
 }

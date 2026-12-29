@@ -6,7 +6,7 @@ Elasticsearch 在本版本中**只作为采集源**，不支持作为目标端�
 
 - 一张采集表对应一个索引或别名（alias）。需要采集多个索引时，分别新增采集表。
 - 一个 Elasticsearch 采集源可以访问同一集群下的所有索引和别名。Elasticsearch 没有数据库概念，管理端用一个固定的逻辑命名空间 `indices` 承载全部索引，新增采集表时选择它即可。
-- Addax 必须安装 `elasticsearchreader` 插件。插件缺失时保存采集源会提示，任务运行会失败。
+- Addax 必须安装 `elasticsearchreader` 插件，否则任务运行会失败。管理端保存采集源时不检查插件安装情况。
 - 管理端使用原生 REST 访问集群做连接测试和元数据发现；实际数据采集由 Addax 的 `elasticsearchreader` 执行。该 Reader 基于 Jest 客户端，按 `/{index}/_search` 访问，适配 Elasticsearch 7.x/8.x；本版本在 8.11 上完成端到端验证，更早版本未逐一验证。
 
 ## 新建 Elasticsearch 采集源

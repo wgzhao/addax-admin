@@ -13,7 +13,6 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.security.JobCredentialInjector;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
-import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.source.ColumnTypeMapping;
 import com.wgzhao.addax.admin.service.source.FilterFormat;
 import com.wgzhao.addax.admin.service.source.ReaderJobContext;
@@ -58,7 +57,6 @@ public class MongoSourceAdapter implements SourceAdapter
     private final MongoSchemaInspector schemaInspector;
     private final MongoTypeMapper typeMapper;
     private final MongoFilterBuilder filterBuilder;
-    private final AddaxPluginLocator pluginLocator;
     private final ObjectMapper objectMapper;
     private final CredentialCipherService credentialCipherService;
 
@@ -73,7 +71,7 @@ public class MongoSourceAdapter implements SourceAdapter
     {
         return new SourceDescriptor(getType(), "MongoDB", "从 MongoDB 集合读取文档",
             "MONGODB", List.of("address", "database", "authDb", "options", "username", "password"),
-            capabilities(), defaultFilter(), readerPluginInstalled());
+            capabilities(), defaultFilter());
     }
 
     @Override
@@ -375,10 +373,5 @@ public class MongoSourceAdapter implements SourceAdapter
     public String readerPluginName(SourceRef source)
     {
         return READER_PLUGIN;
-    }
-
-    private Boolean readerPluginInstalled()
-    {
-        return pluginLocator.isReaderInstalled(READER_PLUGIN);
     }
 }

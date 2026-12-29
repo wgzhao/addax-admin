@@ -13,6 +13,7 @@ import com.wgzhao.addax.admin.service.EtlJourService;
 import com.wgzhao.addax.admin.service.ExecutionManager;
 import com.wgzhao.addax.admin.service.FailureEvidence;
 import com.wgzhao.addax.admin.service.FailureRecorder;
+import com.wgzhao.addax.admin.utils.AddaxExecutable;
 import com.wgzhao.addax.admin.utils.CommandExecutor;
 import com.wgzhao.addax.admin.utils.FailureText;
 import com.wgzhao.addax.admin.utils.ProcessGuard;
@@ -63,7 +64,10 @@ public class AddaxProcessRunner
         long executionId = execution.getId();
         String addaxHome = dictService.getAddaxHome();
         String logName = String.format("%s.%s_%d_%s.log", task.getTargetDb(), task.getTargetTable(), tid, bizDateStr);
-        String addaxScript = Path.of(addaxHome, "bin", "addax.sh").toString();
+        Path homePath = Path.of(addaxHome);
+        Path resolved = AddaxExecutable.resolve(homePath).orElse(null);
+        String addaxScript = (resolved != null ? resolved
+            : homePath.resolve("bin").resolve(AddaxExecutable.SCRIPT_NAME)).toString();
 
         // The third segment is the one-time report credential; the report endpoint runs outside
         // authentication and would otherwise accept forged statistics for any tid.
@@ -94,6 +98,9 @@ public class AddaxProcessRunner
             if (lease != null && lease.fenceReason() != null) {
                 log.warn("Not starting addax for tid={}: {}", tid, lease.fenceReason());
                 taskResult = TaskResultDto.failure("Ownership lost: " + lease.fenceReason(), 0);
+            }
+            else if (resolved == null) {
+                throw new IOException(AddaxExecutable.missingMessage(homePath));
             }
             else {
                 // The wrapper ties addax to this JVM and to the lease heartbeat file, so a crash

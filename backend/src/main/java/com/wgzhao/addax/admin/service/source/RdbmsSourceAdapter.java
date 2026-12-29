@@ -61,7 +61,7 @@ public class RdbmsSourceAdapter implements SourceAdapter
     public SourceDescriptor descriptor()
     {
         return new SourceDescriptor(getType(), "关系型数据库", "通过 JDBC 访问的关系型数据库",
-            "JDBC_URL", List.of("url", "username", "password"), capabilities(), defaultFilter(), null);
+            "JDBC_URL", List.of("url", "username", "password"), capabilities(), defaultFilter());
     }
 
     @Override

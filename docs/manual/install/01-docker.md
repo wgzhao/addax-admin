@@ -105,7 +105,7 @@ docker compose ps
 
 ## 安装 Addax（采集引擎，必需）
 
-Addax Admin 只是管理界面，本身不执行数据采集。调度时会以本地子进程方式调用 `<Addax 程序目录>/bin/addax.sh`，执行完成后读取 `<Addax 程序目录>/log/` 下的日志回写数据库。
+Addax Admin 只是管理界面，本身不执行数据采集。调度时会以本地子进程方式调用 `<Addax 程序目录>/bin/addax`（不存在时回退 `<Addax 程序目录>/bin/addax.sh`），执行完成后读取 `<Addax 程序目录>/log/` 下的日志回写数据库。
 
 因此 Addax 必须位于 Addax Admin 容器自身的文件系统里，不能单独运行在另一个容器中。应用镜像已经自带 JRE，Addax 推荐安装到 `/opt/app/addax`。
 
@@ -148,11 +148,11 @@ docker compose up -d
 docker compose restart app
 ```
 
-`core.server.address` 留空时任务仍能执行，但采集完成事件、读取/写入行数和对账结果不会回传后端。改完后在「系统配置」点击「校验」，确认 `bin/addax.sh`、`conf/core.json`、上报地址通过。
+`core.server.address` 留空时任务仍能执行，但采集完成事件、读取/写入行数和对账结果不会回传后端。改完后在「系统配置」点击「校验」，确认 `bin/addax`（或 `bin/addax.sh`）、`conf/core.json`、上报地址通过。
 
 > 冒烟任务使用 Addax 的 `streamreader`，它依赖 `jdk.random` 模块。应用镜像基于 `jre-alpine`，模块集中不含 `jdk.random`，因此冒烟任务会报 `No implementation of the random number generator algorithm "Xoroshiro128PlusPlus"`。该限制只影响冒烟任务，不影响 RDBMS / MongoDB / Elasticsearch 等实际采集插件；其余四项校验通过即可，待 Addax 上游适配后再复测冒烟任务。
 
-> 未安装 Addax 时服务可以正常启动，但提交采集任务会因找不到 `bin/addax.sh` 而失败。
+> 未安装 Addax 时服务可以正常启动，但提交采集任务会因找不到 `bin/addax` / `bin/addax.sh` 而失败。
 
 ### 使用已有的 Addax 安装
 

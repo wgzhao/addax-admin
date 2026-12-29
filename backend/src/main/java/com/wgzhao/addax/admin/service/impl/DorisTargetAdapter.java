@@ -15,7 +15,6 @@ import com.wgzhao.addax.admin.model.VwEtlTableWithSource;
 import com.wgzhao.addax.admin.repository.EtlTargetRepo;
 import com.wgzhao.addax.admin.security.CredentialCipherService;
 import com.wgzhao.addax.admin.security.JobCredentialInjector;
-import com.wgzhao.addax.admin.service.AddaxPluginLocator;
 import com.wgzhao.addax.admin.service.CalendarService;
 import com.wgzhao.addax.admin.service.ColumnMappingService;
 import com.wgzhao.addax.admin.service.DictService;
@@ -79,14 +78,12 @@ public class DorisTargetAdapter
 {
     public static final String TYPE = "DORIS";
     public static final String WRITER_TEMPLATE_KEY = "wD";
-    public static final String WRITER_PLUGIN = "doriswriter";
     private static final String BUSINESS_DATE_COMMENT = "业务日期";
 
     private final ColumnMappingService columnMappingService;
     private final SourceAdapterRegistry sourceAdapterRegistry;
     private final JdbcTargetSupport jdbcTargetSupport;
     private final JdbcConnectionManager jdbcConnectionManager;
-    private final AddaxPluginLocator pluginLocator;
     private final CredentialCipherService credentialCipherService;
 
     public DorisTargetAdapter(
@@ -100,7 +97,6 @@ public class DorisTargetAdapter
         SourceAdapterRegistry sourceAdapterRegistry,
         JdbcTargetSupport jdbcTargetSupport,
         JdbcConnectionManager jdbcConnectionManager,
-        AddaxPluginLocator pluginLocator,
         CredentialCipherService credentialCipherService)
     {
         super(etlTargetRepo, dictService, calendarService, configService, jourService, objectMapper);
@@ -108,7 +104,6 @@ public class DorisTargetAdapter
         this.sourceAdapterRegistry = sourceAdapterRegistry;
         this.jdbcTargetSupport = jdbcTargetSupport;
         this.jdbcConnectionManager = jdbcConnectionManager;
-        this.pluginLocator = pluginLocator;
         this.credentialCipherService = credentialCipherService;
     }
 
@@ -134,8 +129,6 @@ public class DorisTargetAdapter
     public void validateForSave(EtlTarget target)
     {
         settings(target).requireWritable(target == null ? null : target.getName());
-        pluginLocator.requireWriterInstalled(WRITER_PLUGIN,
-            target == null ? null : "target " + target.getName());
     }
 
     @Override
@@ -533,7 +526,6 @@ public class DorisTargetAdapter
         }
         DorisTargetSettings settings = settings(target);
         settings.requireWritable(target.getName());
-        pluginLocator.warnIfWriterMissing(WRITER_PLUGIN, "Doris");
         if (table.getTargetDb() == null || table.getTargetDb().isBlank())
         {
             throw new ApiException(400, "Doris 目标端必须指定目标库: 采集表 " + table.getId());

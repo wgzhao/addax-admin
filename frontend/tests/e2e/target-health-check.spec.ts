@@ -9,7 +9,7 @@ const artifactDir = fileURLToPath(new URL('./artifacts', import.meta.url));
  * HDFS 目标端的“测试连接”只能证明 HiveServer2 可达，证明不了能不能写 HDFS。这个用例验证：
  * 1. 打开弹窗就能看到完整校验清单（全部待校验），且不用滚动即可看到，不是等跑完才冒出来的结果块；
  * 2. 点「校验目标端」后逐项打勾：前四项已完成时，HDFS 写入冒烟仍在运行中；
- * 3. 校验会真的跑一次写入探针，并逐项报告 Addax 运行时、插件、模板、HiveServer2、HDFS 写入；
+ * 3. 校验会真的跑一次写入探针，并逐项报告 Addax 运行时、模板、HiveServer2、HDFS 写入；
  * 4. 改错 defaultFS 后，探针失败并给出可操作的根因，而不是一个笼统的“连接失败”；
  * 5. 编辑任一设置会把清单重置为待校验，避免陈旧结论；
  * 6. RDBMS 目标端保留原来的「测试连接」（它本来就只测 JDBC）。
@@ -48,24 +48,23 @@ test('HDFS target health check runs a real write probe and reports each check', 
 
   // The checklist exists before the first run, in execution order, and is visible without scrolling.
   const checks = dialog.locator('.target-check__item');
-  await expect(checks).toHaveCount(5);
+  await expect(checks).toHaveCount(4);
   await expect(dialog.locator('.target-check')).toBeInViewport();
   await expect(dialog.getByText('待校验')).toBeVisible();
   expect(await dialog.locator('.target-check__label').allTextContents()).toEqual([
     'Addax 程序目录',
-    'hdfswriter 插件',
     'HDFS 写入模板',
     'HiveServer2 连接',
     'HDFS 写入冒烟',
   ]);
-  await expect(dialog.locator('.target-check__item.is-pending')).toHaveCount(5);
+  await expect(dialog.locator('.target-check__item.is-pending')).toHaveCount(4);
 
   await healthButton.click();
-  // Progressive ticking: by the time the multi-second probe runs, the four cheap checks are already
+  // Progressive ticking: by the time the multi-second probe runs, the three cheap checks are already
   // ticked — the operator sees progress instead of one spinner for the whole batch.
   const probeRow = checks.filter({ hasText: 'HDFS 写入冒烟' });
   await expect(probeRow).toHaveClass(/is-running/, { timeout: 90_000 });
-  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(4);
+  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(3);
   fs.mkdirSync(artifactDir, { recursive: true });
   await dialog.locator('.target-check').screenshot({
     path: path.join(artifactDir, 'target-health-check-running.png'),
@@ -74,7 +73,7 @@ test('HDFS target health check runs a real write probe and reports each check', 
   await expect(dialog.getByText('目标端校验通过')).toBeVisible({ timeout: 120_000 });
   await expect(probeRow).toHaveClass(/is-ok/);
   await expect(healthButton).toBeEnabled();
-  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(5);
+  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(4);
   await expect(dialog.locator('.target-check__item.is-fail')).toHaveCount(0);
   // The probe writes under the target's own prefix, so the result names the exact directory.
   await expect(dialog.locator('.target-check')).toContainText(`/tmp/_addax_admin_check/${code}`);
@@ -92,7 +91,7 @@ test('HDFS target health check runs a real write probe and reports each check', 
   await expect(dialog.locator('.target-check')).toBeVisible();
   await expect(dialog.getByText('待校验')).toBeVisible();
   await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(0);
-  await expect(dialog.locator('.target-check__item.is-pending')).toHaveCount(5);
+  await expect(dialog.locator('.target-check__item.is-pending')).toHaveCount(4);
 
   await healthButton.click();
   await expect(dialog.getByText('目标端校验未通过')).toBeVisible({ timeout: 120_000 });
@@ -101,7 +100,7 @@ test('HDFS target health check runs a real write probe and reports each check', 
   await expect(failed).toContainText('UnknownHostException');
   await expect(failed).toContainText('检查 defaultFS');
   // Cheap checks before the probe are still reported independently.
-  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(4);
+  await expect(dialog.locator('.target-check__item.is-ok')).toHaveCount(3);
   await dialog.locator('.target-check').screenshot({
     path: path.join(artifactDir, 'target-health-check-fail.png'),
   });
@@ -122,16 +121,15 @@ test('HDFS target health check runs a real write probe and reports each check', 
         hiveUrl: 'jdbc:hive2://nn01.bigdata.gp51.com:10000/default',
         defaultFS: 'hdfs://yytz',
         probeDir: `/tmp/_addax_admin_check/${code}`,
-        progressive: '打开弹窗即列出 5 项待校验；写入探针运行时前 4 项已打勾',
+        progressive: '打开弹窗即列出 4 项待校验；写入探针运行时前 3 项已打勾',
         positiveChecks: [
           'Addax 程序目录 ok',
-          'hdfswriter 插件 ok',
           'HDFS 写入模板 ok',
           'HiveServer2 连接 ok',
           'HDFS 写入冒烟 ok (真实写入 /tmp/_addax_admin_check/<code>)',
         ],
         negativeCheck:
-          'defaultFS=hdfs://nonexistent-cluster → 前 4 项 ok、HDFS 写入冒烟 fail (UnknownHostException)',
+          'defaultFS=hdfs://nonexistent-cluster → 前 3 项 ok、HDFS 写入冒烟 fail (UnknownHostException)',
         invalidation: '编辑 defaultFS 后清单保留并重置为待校验',
         rdbms: '仅显示「测试连接」',
       },

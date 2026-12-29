@@ -36,17 +36,9 @@ public class SystemConfigService
     @PostConstruct
     public void initConfig()
     {
-        // Ensure Redis has configuration; if not, bootstrap from dict
-        try {
-            Boolean exists = redisTemplate.hasKey(REDIS_CONFIG_PREFIX + "RDBMS_READER_TEMPLATE");
-            if (!exists) {
-                reloadFromDictAndBroadcast();
-            }
-        }
-        catch (Exception e) {
-            log.warn("Failed to read redis config key, falling back to bootstrap: {}", e.getMessage());
-            reloadFromDictAndBroadcast();
-        }
+        // The database is the source of truth: always republish so a data migration that edits
+        // sys_item rows cannot leave stale templates or config in Redis after a restart.
+        reloadFromDictAndBroadcast();
         log.info("SystemConfigService: configuration initialized");
     }
 

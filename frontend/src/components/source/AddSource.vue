@@ -322,17 +322,6 @@
                 </div>
               </template>
 
-              <v-alert
-                v-if="readerPluginMissing"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                class="span-2"
-              >
-                Addax 未安装 {{ readerPluginMissing }} 插件，任务运行会失败；请先把插件放入 Addax 的
-                plugin/reader 目录。
-              </v-alert>
-
               <div class="field">
                 <label class="field-label" for="src-user">用户名</label>
                 <v-text-field
@@ -507,15 +496,6 @@
   const isMongo = computed(() => connectType.value === 'MONGODB');
   const isEs = computed(() => connectType.value === 'ELASTICSEARCH');
   const isJdbc = computed(() => !isMongo.value && !isEs.value);
-  const readerPluginMissing = computed(() => {
-    if (isJdbc.value) return null;
-    const descriptor = sourceTypes.value.find(type => type.type === connectType.value);
-    if (descriptor?.readerPluginInstalled !== false) return null;
-    return (
-      descriptor?.capabilities?.readerPlugin ||
-      (isMongo.value ? 'mongodbreader' : 'elasticsearchreader')
-    );
-  });
 
   const syncConnectForm = () => {
     if (sourceItem.value.dbType === 'mongodb') {
