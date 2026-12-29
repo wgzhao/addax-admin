@@ -17,7 +17,6 @@ CONFIG_DIR="$APP_HOME/config"
 JAR_MAIN="$(ls $LIB_DIR/addax-admin-*.jar | head -n 1)"
 ENV_FILE="$CONFIG_DIR/env.sh"
 PID_FILE="$APP_HOME/logs/${APP_NAME}.pid"
-LOG_FILE="$APP_HOME/logs/${APP_NAME}.log"
 
 # How long to wait (seconds) for graceful shutdown before killing
 STOP_TIMEOUT=30
@@ -67,7 +66,9 @@ start() {
 
     local port=$(get_server_port)
 
-    nohup java $JAVA_OPTS -cp ${JAR_MAIN}  org.springframework.boot.loader.launch.PropertiesLauncher > "$LOG_FILE" 2>&1 &
+    # Why: logback RollingFileAppender owns logs/addax-admin.log as plain text; sharing it
+    # with stdout would mix ANSI-colored ConsoleAppender output and corrupt concurrent writes.
+    nohup java $JAVA_OPTS -cp ${JAR_MAIN}  org.springframework.boot.loader.launch.PropertiesLauncher > /dev/null 2>&1 &
     echo $! > "$PID_FILE"
     # check status
     echo -n "Checking port $port..."
