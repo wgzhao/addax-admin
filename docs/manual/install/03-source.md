@@ -232,7 +232,7 @@ sudo systemctl reload nginx
    sudo chown -R addax:addax /opt/app/addax   # 服务账号是 hive 时改成 hive:hive
    ```
 
-4. 配置 Addax 的上报地址。`/opt/app/addax/conf/core.json` 中的 `core.server.address` 出厂为空，必须指向后端 job-report 接口，否则采集完成上报和对账数据都会缺失：
+4. 配置 Addax 的上报地址。`/opt/app/addax/conf/core.json` 中的 `core.server.address`（Go 版为顶层 `server.address`）出厂为空，必须指向后端 job-report 接口，否则采集完成上报和对账数据都会缺失：
 
    ```json
    "address": "http://127.0.0.1:50601/api/v1/log/job-report"

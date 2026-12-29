@@ -28,8 +28,9 @@ import java.util.Optional;
  * 校验「Addax 程序目录」配置是否正确。
  *
  * <p>校验在后端执行，因为目录位于后端进程所在文件系统。依次做：目录存在与权限、
- * bin/addax（优先）或 bin/addax.sh 存在且可执行、conf/core.json 的 core.server.address 指向本后端 /api/v1/log/job-report
- * 且端口一致，最后以 stream→stream 冒烟任务跑通「执行 + 上报」闭环。冒烟统计写入 etl_statistic
+ * bin/addax（优先）或 bin/addax.sh 存在且可执行、conf/core.json 的上报地址（旧版 core.server.address
+ * 或 Go 版顶层 server.address）指向本后端 /api/v1/log/job-report 且端口一致，最后以 stream→stream
+ * 冒烟任务跑通「执行 + 上报」闭环。冒烟统计写入 etl_statistic
  * 后立即删除，不污染真实统计与仪表盘。</p>
  */
 @Service
@@ -113,7 +114,7 @@ public class AddaxValidationService
             return new AddaxValidationResult(false, checks);
         }
 
-        // 3. conf/core.json 存在、可解析，且 core.server.address 已配置
+        // 3. conf/core.json 存在、可解析，且上报地址已配置（旧版 core.server.address 或 Go 版顶层 server.address）
         Path coreJson = dir.resolve("conf").resolve("core.json");
         String address = null;
         if (!Files.isRegularFile(coreJson) || !Files.isReadable(coreJson)) {
@@ -124,7 +125,7 @@ public class AddaxValidationService
         }
         try {
             JsonNode root = objectMapper.readTree(Files.readString(coreJson, StandardCharsets.UTF_8));
-            address = root.path("core").path("server").path("address").asText(null);
+            address = resolveReportAddress(root);
         }
         catch (Exception e) {
             checks.add(new AddaxCheckItem("coreJson", "conf/core.json", "fail",
@@ -134,23 +135,23 @@ public class AddaxValidationService
         }
         if (address == null || address.isBlank()) {
             checks.add(new AddaxCheckItem("coreJson", "conf/core.json", "fail",
-                "core.server.address 未配置（为空）",
-                "在 conf/core.json 中把 core.server.address 配置为后端上报地址"));
+                "上报地址未配置（core.server.address 与 server.address 均为空）",
+                "在 conf/core.json 中把 core.server.address（旧版）或 server.address（Go 版）配置为后端上报地址"));
             return new AddaxValidationResult(false, checks);
         }
         checks.add(new AddaxCheckItem("coreJson", "conf/core.json", "ok",
-            "core.json 可解析，core.server.address 已配置", null));
+            "core.json 可解析，上报地址已配置", null));
 
-        // 4. core.server.address 指向本后端 /api/v1/log/job-report 且端口一致
+        // 4. 上报地址指向本后端 /api/v1/log/job-report 且端口一致
         String expectedPath = normalizeContextPath() + REPORT_PATH_SUFFIX;
         int runningPort = Integer.parseInt(environment.getProperty("server.port", "50601"));
         String addressError = validateServerAddress(address, expectedPath, runningPort);
         checks.add(new AddaxCheckItem("serverAddress", "上报地址与端口", status(addressError == null),
             addressError == null
-                ? "core.server.address 指向本后端上报接口"
+                ? "上报地址指向本后端上报接口"
                 : addressError,
             addressError == null ? null
-                : "期望 core.server.address = http://<本机地址>:" + runningPort + expectedPath));
+                : "期望 core.server.address 或 server.address = http://<本机地址>:" + runningPort + expectedPath));
         if (addressError != null) {
             return new AddaxValidationResult(false, checks);
         }
@@ -161,6 +162,24 @@ public class AddaxValidationService
 
         boolean success = checks.stream().allMatch(item -> "ok".equals(item.status()));
         return new AddaxValidationResult(success, checks);
+    }
+
+    /**
+     * Returns the configured report address from either the legacy {@code core.server.address} or
+     * the Go layout's top-level {@code server.address}; blank values fall through to the next key.
+     */
+    private String resolveReportAddress(JsonNode root)
+    {
+        for (JsonNode node : new JsonNode[]{
+            root.path("core").path("server").path("address"),
+            root.path("server").path("address")})
+        {
+            String value = node.asText(null);
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private String normalizeContextPath()
@@ -182,11 +201,11 @@ public class AddaxValidationService
             uri = URI.create(address);
         }
         catch (IllegalArgumentException e) {
-            return "core.server.address 不是合法 URL: " + address;
+            return "上报地址不是合法 URL: " + address;
         }
         String scheme = uri.getScheme();
         if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
-            return "core.server.address 必须使用 http/https 协议，当前为: " + (scheme == null ? "(空)" : scheme);
+            return "上报地址必须使用 http/https 协议，当前为: " + (scheme == null ? "(空)" : scheme);
         }
         String path = uri.getPath();
         if (path == null || path.isEmpty()) {
@@ -267,7 +286,7 @@ public class AddaxValidationService
         if (reported.isEmpty()) {
             return new AddaxCheckItem("smokeTest", "冒烟上报", "fail",
                 "冒烟任务执行成功，但统计结果未上报到本后端",
-                "检查 core.server.address 是否指向当前后端且端口可达，并确认后端 /api/v1/log/job-report 可访问");
+                "检查 conf/core.json 的 core.server.address / server.address 是否指向当前后端且端口可达，并确认后端 /api/v1/log/job-report 可访问");
         }
         long records = reported.get().getTotalRecs() == null ? 0 : reported.get().getTotalRecs();
         return new AddaxCheckItem("smokeTest", "冒烟任务与上报", "ok",

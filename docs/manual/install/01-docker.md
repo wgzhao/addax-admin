@@ -143,12 +143,12 @@ docker compose up -d
 
 ```bash
 # 5. 配置上报地址后重启
-#    编辑 ./addax/conf/core.json，把出厂为空的 core.server.address 改成：
+#    编辑 ./addax/conf/core.json，把出厂为空的上报地址改成（旧版为 core.server.address，Go 版为顶层 server.address）：
 #    "address": "http://127.0.0.1:50601/api/v1/log/job-report"
 docker compose restart app
 ```
 
-`core.server.address` 留空时任务仍能执行，但采集完成事件、读取/写入行数和对账结果不会回传后端。改完后在「系统配置」点击「校验」，确认 `bin/addax`（或 `bin/addax.sh`）、`conf/core.json`、上报地址通过。
+`core.server.address`（Go 版为顶层 `server.address`）都留空时任务仍能执行，但采集完成事件、读取/写入行数和对账结果不会回传后端。改完后在「系统配置」点击「校验」，确认 `bin/addax`（或 `bin/addax.sh`）、`conf/core.json`、上报地址通过。
 
 > 冒烟任务使用 Addax 的 `streamreader`，它依赖 `jdk.random` 模块。应用镜像基于 `jre-alpine`，模块集中不含 `jdk.random`，因此冒烟任务会报 `No implementation of the random number generator algorithm "Xoroshiro128PlusPlus"`。该限制只影响冒烟任务，不影响 RDBMS / MongoDB / Elasticsearch 等实际采集插件；其余四项校验通过即可，待 Addax 上游适配后再复测冒烟任务。
 
@@ -165,7 +165,7 @@ services:
       - /path/to/addax:/opt/app/addax
 ```
 
-挂载路径必须与系统配置中的“Addax 程序目录”一致，默认是 `/opt/app/addax`。挂载后同样要按上一步配置 `conf/core.json` 的 `core.server.address`。
+挂载路径必须与系统配置中的“Addax 程序目录”一致，默认是 `/opt/app/addax`。挂载后同样要按上一步配置 `conf/core.json` 的上报地址（`core.server.address` 或 Go 版的 `server.address`）。
 
 ## 服务架构
 
