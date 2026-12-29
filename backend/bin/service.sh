@@ -17,7 +17,6 @@ CONFIG_DIR="$APP_HOME/config/"
 JAR_MAIN="$(ls $LIB_DIR/addax-admin-*.jar | head -n 1)"
 ENV_FILE="$CONFIG_DIR/env.sh"
 PID_FILE="$APP_HOME/logs/${APP_NAME}.pid"
-LOG_FILE="$APP_HOME/logs/${APP_NAME}.log"
 SPRING_CONFIG_LOCATION=file:$CONFIG_DIR
 # How long to wait (seconds) for graceful shutdown before killing
 STOP_TIMEOUT=30
