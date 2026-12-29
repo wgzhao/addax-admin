@@ -234,7 +234,6 @@ export interface SourceTypeDescriptor {
     readerPlugin?: string | null;
   };
   defaultFilter: string;
-  readerPluginInstalled?: boolean | null;
 }
 
 // Target-specific table attributes, grouped per target family (etl_table.target_options).
